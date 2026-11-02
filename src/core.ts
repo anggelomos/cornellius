@@ -34,6 +34,10 @@ export type CoreDeps = {
   afterSave?: (note: NoteRow, parsed: NoteParsed) => void | Promise<void>;
   /** Runs after an edit changed a note (titles) */
   afterEdit?: (note: NoteRow) => void | Promise<void>;
+  /** The conversation id a new note gets (the open one, or a new one when it wakes the agent) */
+  conversationIdFor?: (parsed: NoteParsed) => string | null;
+  /** The open conversation's id, which outgoing messages carry */
+  currentConversationId?: () => string | null;
   /** Handles a command; until the commands step it only answers that it isn't there yet */
   onCommand?: (command: Command, args: string, update: Extract<Update, { kind: 'message' }>) => Promise<void>;
 };
@@ -55,7 +59,7 @@ export function createCore(deps: CoreDeps) {
         body: text,
         telegramMessageId: messageId,
         replyTo: opts.replyToNoteId ?? null,
-        conversationId: opts.conversationId ?? null,
+        conversationId: opts.conversationId !== undefined ? opts.conversationId : (deps.currentConversationId?.() ?? null),
       });
       return { messageId, note };
     } catch (err) {
@@ -100,6 +104,7 @@ export function createCore(deps: CoreDeps) {
         telegramMessageId: u.messageId,
         replyTo: replyTo?.id ?? null,
         status: parsed.type === 'question' ? 'open' : null,
+        conversationId: deps.conversationIdFor?.(parsed) ?? null,
         createdAt: u.date,
       });
     } catch (err) {

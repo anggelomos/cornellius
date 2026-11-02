@@ -22,6 +22,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     databaseUrl: required(env, 'DATABASE_URL'),
     // Role cornellius_ro, only for the query_sql MCP tool
     queryDatabaseUrl: required(env, 'QUERY_DATABASE_URL'),
+    // The Cornellius Grok bot's webhook routine (U3); until it's set, wake-ups fail and I get the error text
+    webhookUrl: env.WEBHOOK_URL || undefined,
+    webhookKey: env.WEBHOOK_KEY || undefined,
     // Bearer token the Grok bot sends to /mcp
     mcpToken: required(env, 'MCP_TOKEN'),
     titles: {

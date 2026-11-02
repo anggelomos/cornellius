@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, or, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, max, min, or, type SQL } from 'drizzle-orm';
 import type { Database } from './db.ts';
 import { notebooks, notes, quizItems, quizzes } from './schema.ts';
 
@@ -111,6 +111,26 @@ export function createStore(db: Database) {
       if (!rows.length) return [];
       const items = await db.select().from(quizItems).where(inArray(quizItems.quizId, rows.map((q) => q.id))).orderBy(asc(quizItems.position));
       return rows.map((q) => ({ ...q, items: items.filter((i) => i.quizId === q.id) }));
+    },
+
+    /**
+     * The latest conversation: its id, when I last wrote in it (or when it started, if I haven't yet), and whether
+     * it was stopped, i.e. its last message is the /stop reply
+     */
+    async latestConversation(stoppedText: string) {
+      const last = first(await db.select().from(notes).where(isNotNull(notes.conversationId)).orderBy(desc(notes.createdAt), desc(notes.id)).limit(1));
+      if (!last) return null;
+      const id = last.conversationId!;
+      const [mine] = await db
+        .select({ at: max(notes.createdAt) })
+        .from(notes)
+        .where(and(eq(notes.conversationId, id), inArray(notes.type, ['concept', 'action', 'question', 'note'])));
+      const [started] = await db.select({ at: min(notes.createdAt) }).from(notes).where(eq(notes.conversationId, id));
+      return {
+        conversationId: id,
+        lastActivity: mine?.at ?? started!.at!,
+        stopped: last.type === 'bot_message' && last.body === stoppedText,
+      };
     },
 
     /** Notes of these types created since `since` that still have no title */
