@@ -4,13 +4,19 @@ import { createCommands } from './commands.ts';
 import { createConversations } from './conversations.ts';
 import { createCore } from './core.ts';
 import { connectDb } from './db.ts';
+import { createHubClient } from './hub.ts';
+import { internalRouter } from './internal.ts';
 import { mcpRouter } from './mcp.ts';
 import { createNotebooks } from './notebooks.ts';
 import { createOffers } from './offers.ts';
 import { createQueryRunner } from './query-sql.ts';
+import { createQuizWaiter } from './quiz-waiter.ts';
+import { createQuizService } from './quizzes.ts';
+import { quizzes as quizzesTable } from './schema.ts';
 import { createStore } from './store.ts';
 import { createTelegramApi } from './telegram.ts';
 import { createTelegramHandler } from './telegram-in.ts';
+import { eq } from 'drizzle-orm';
 import { createOpenRouterModel, createTitler } from './titles.ts';
 import { createWaker, WAKE_FAILED_TEXT } from './wake.ts';
 import { logger as log } from './log.ts';
@@ -85,10 +91,35 @@ const telegram = createTelegramHandler({
   onUpdate: core.handleUpdate,
 });
 
+// Quizzes: the service writes them (CLI → /internal), waits for my answers on artifact-hub and wakes the agent
+const hub = createHubClient(config.artifactHubUrl);
+const waiter = createQuizWaiter({
+  db: database.db,
+  hub,
+  log,
+  onSubmitted: async (quizId) => {
+    const [quiz] = await database.db.select().from(quizzesTable).where(eq(quizzesTable.id, quizId));
+    const nb = quiz ? await notebooks.byId(quiz.notebookId) : null;
+    await conversations.event('quiz_submitted', { id: quizId, chapter: quiz!.chapter, kind: quiz!.kind }, nb ?? undefined);
+  },
+});
+const quizService = createQuizService({
+  db: database.db,
+  notebooks,
+  hub,
+  sendLink: (text) => say(text),
+  watch: (q) => waiter.watch(q),
+  templateDir: config.quizTemplateDir,
+  log,
+});
+for (const q of await quizService.openQuizzes().catch((err) => (log.error({ err }, 'could not list open quizzes'), []))) waiter.watch(q);
+
 const query = createQueryRunner({ url: config.queryDatabaseUrl, log });
 const mcp = mcpRouter(config.mcpToken, { core, store, notebooks, query, log, conversationId: () => conversations.current() });
 
-const server = createApp({ telegram: telegram.handler, mcp }).listen(config.port, config.host, () => {
+const internal = internalRouter(config.internalToken, { quizzes: quizService, log });
+
+const server = createApp({ telegram: telegram.handler, mcp, internal }).listen(config.port, config.host, () => {
   log.info({ host: config.host, port: config.port }, 'cornellius listening');
 });
 
@@ -97,6 +128,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     log.info({ signal }, 'shutting down');
     // The open conversation isn't ended: the next start resumes it
     conversations.pause();
+    waiter.stop();
     server.close(() =>
       void telegram
         .idle()
