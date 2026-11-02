@@ -1,10 +1,27 @@
-import { and, asc, eq, gte, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, or, type SQL } from 'drizzle-orm';
 import type { Database } from './db.ts';
-import { notebooks, notes } from './schema.ts';
+import { notebooks, notes, quizItems, quizzes } from './schema.ts';
 
 export type NoteRow = typeof notes.$inferSelect;
 export type NewNote = typeof notes.$inferInsert;
 export type NotebookRow = typeof notebooks.$inferSelect;
+export type QuizRow = typeof quizzes.$inferSelect;
+export type QuizItemRow = typeof quizItems.$inferSelect;
+
+export type NoteFilter = {
+  type?: NoteRow['type'];
+  notebookId?: number;
+  chapter?: number;
+  status?: 'open' | 'closed';
+  since?: Date;
+  /** Exclusive */
+  until?: Date;
+  limit: number;
+  order: 'asc' | 'desc';
+};
+
+/** LIKE pattern for text that may contain % or _ */
+const contains = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 /** Reads and writes on the cornellius tables, as the cornellius role */
 export function createStore(db: Database) {
@@ -50,6 +67,50 @@ export function createStore(db: Database) {
     /** Closes an open question; null if the note isn't an open question */
     async closeQuestion(id: number): Promise<NoteRow | null> {
       return first(await db.update(notes).set({ status: 'closed' }).where(and(eq(notes.id, id), eq(notes.type, 'question'), eq(notes.status, 'open'))).returning());
+    },
+
+    async listNotes(f: NoteFilter) {
+      const where: SQL[] = [];
+      if (f.type) where.push(eq(notes.type, f.type));
+      if (f.notebookId !== undefined) where.push(eq(notes.notebookId, f.notebookId));
+      if (f.chapter !== undefined) where.push(eq(notes.chapter, f.chapter));
+      if (f.status) where.push(eq(notes.status, f.status));
+      if (f.since) where.push(gte(notes.createdAt, f.since));
+      if (f.until) where.push(lt(notes.createdAt, f.until));
+      return db
+        .select()
+        .from(notes)
+        .where(and(...where))
+        .orderBy(f.order === 'asc' ? asc(notes.createdAt) : desc(notes.createdAt), f.order === 'asc' ? asc(notes.id) : desc(notes.id))
+        .limit(f.limit);
+    },
+
+    /** Case-insensitive text search over bodies and titles, newest first */
+    async searchNotes(query: string, f: { type?: NoteRow['type']; notebookId?: number; limit: number }) {
+      const where: SQL[] = [or(ilike(notes.body, contains(query)), ilike(notes.title, contains(query)))!];
+      if (f.type) where.push(eq(notes.type, f.type));
+      if (f.notebookId !== undefined) where.push(eq(notes.notebookId, f.notebookId));
+      return db.select().from(notes).where(and(...where)).orderBy(desc(notes.createdAt), desc(notes.id)).limit(f.limit);
+    },
+
+    async repliesTo(id: number) {
+      return db.select().from(notes).where(eq(notes.replyTo, id)).orderBy(asc(notes.id));
+    },
+
+    async notebookSlugs(): Promise<Map<number, string>> {
+      return new Map((await db.select({ id: notebooks.id, slug: notebooks.slug }).from(notebooks)).map((r) => [r.id, r.slug]));
+    },
+
+    /** Quizzes with their items in order, newest first (decision 53) */
+    async listQuizzes(f: { notebookId?: number; chapter?: number; kind?: 'pre' | 'post'; limit: number }) {
+      const where: SQL[] = [];
+      if (f.notebookId !== undefined) where.push(eq(quizzes.notebookId, f.notebookId));
+      if (f.chapter !== undefined) where.push(eq(quizzes.chapter, f.chapter));
+      if (f.kind) where.push(eq(quizzes.kind, f.kind));
+      const rows = await db.select().from(quizzes).where(and(...where)).orderBy(desc(quizzes.createdAt), desc(quizzes.id)).limit(f.limit);
+      if (!rows.length) return [];
+      const items = await db.select().from(quizItems).where(inArray(quizItems.quizId, rows.map((q) => q.id))).orderBy(asc(quizItems.position));
+      return rows.map((q) => ({ ...q, items: items.filter((i) => i.quizId === q.id) }));
     },
 
     /** Notes of these types created since `since` that still have no title */

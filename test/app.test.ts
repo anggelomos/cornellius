@@ -17,7 +17,7 @@ test('GET /health answers 200 with ok', async () => {
   }
 });
 
-const ENV = { DATABASE_URL: 'postgresql://x', TELEGRAM_BOT_TOKEN: '1:abc', TELEGRAM_USER_ID: '42', TELEGRAM_WEBHOOK_SECRET: 's' };
+const ENV = { DATABASE_URL: 'postgresql://x', QUERY_DATABASE_URL: 'postgresql://ro', MCP_TOKEN: 't', TELEGRAM_BOT_TOKEN: '1:abc', TELEGRAM_USER_ID: '42', TELEGRAM_WEBHOOK_SECRET: 's' };
 
 test('config defaults to loopback on 8788 and requires the database and Telegram settings', () => {
   for (const key of Object.keys(ENV)) {

@@ -20,6 +20,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     studyDir: env.STUDY_DIR ?? '/home/anggelomos/study',
     // Role cornellius on 127.0.0.1:5433 (host networking); written by scripts/bootstrap-db.sh
     databaseUrl: required(env, 'DATABASE_URL'),
+    // Role cornellius_ro, only for the query_sql MCP tool
+    queryDatabaseUrl: required(env, 'QUERY_DATABASE_URL'),
+    // Bearer token the Grok bot sends to /mcp
+    mcpToken: required(env, 'MCP_TOKEN'),
     titles: {
       // Optional until U2: without a key, notes save and titles stay empty
       openRouterApiKey: env.OPENROUTER_API_KEY || undefined,

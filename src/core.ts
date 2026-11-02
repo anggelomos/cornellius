@@ -73,6 +73,13 @@ export function createCore(deps: CoreDeps) {
     }
   }
 
+  /** Reacts to a stored note's Telegram message */
+  async function react(noteId: number, emoji: string) {
+    const note = await store.getNote(noteId);
+    if (!note?.telegramMessageId) throw new Error(`Note ${noteId} has no Telegram message to react to.`);
+    await telegram.setMessageReaction(chatId, note.telegramMessageId, emoji);
+  }
+
   async function handleMessage(u: Extract<Update, { kind: 'message' }>) {
     const parsed = parseMessage(u.text);
     if (parsed.kind === 'unknown_command') return say(HELP_TEXT);
@@ -146,7 +153,7 @@ export function createCore(deps: CoreDeps) {
     return handleCallback(u);
   }
 
-  return { handleUpdate, send, say };
+  return { handleUpdate, send, say, react };
 }
 
 export type Core = ReturnType<typeof createCore>;
