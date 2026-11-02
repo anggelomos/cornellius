@@ -1,0 +1,22 @@
+services:
+  cornellius:
+    build: .
+    container_name: cornellius
+    restart: unless-stopped
+    env_file: .env
+    # Host networking: the service listens on 127.0.0.1:${PORT} for the Cloudflare tunnel (also on host networking),
+    # and reaches Postgres at 127.0.0.1:5433 and the artifact-hub agent port at 127.0.0.1:7173, both loopback-only
+    network_mode: host
+    user: "1000:1000"
+    environment:
+      TZ: America/Montevideo
+    volumes:
+      # Same path inside and out, so paths the Grok bot passes around mean the same thing in the container.
+      # Create it on the host first (mkdir -p ~/study/notebooks/archived), or Docker makes it as root
+      - ${STUDY_DIR:-/home/anggelomos/study}:${STUDY_DIR:-/home/anggelomos/study}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8788) + '/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
