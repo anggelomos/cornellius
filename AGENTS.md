@@ -15,16 +15,18 @@ Cornellius is a study-notes agent: notes sent through Telegram go into a self-ho
 
 - Use the shared self-hosted Supabase (Postgres) on lomos-local.
 - Cornellius owns its own Postgres schema, `cornellius`. Never use `public`.
-- Use a dedicated app role for Cornellius, plus a separate read-only role for `query_sql`.
+- Use a dedicated app role for Cornellius (`cornellius`), plus a separate read-only role for `query_sql` (`cornellius_ro`). Both come from `scripts/bootstrap-db.sh`, not the homelab `new-project.sh` (it exposes the schema to PostgREST and grants `service_role`).
 - Schema changes go only through ORM migrations, committed in this repo.
 - Cornellius is the only migration owner of the `cornellius` schema.
+- Applying migrations to the `cornellius` schema in prod is approved; never touch other schemas or roles.
 
 ## Git rules
 
 - Commit to `main` locally with plain, descriptive messages.
-- Do NOT add a remote, push, deploy, or apply migrations to the production database without the user's OK.
+- `origin` is the private GitHub repo `anggelomos/cornellius` over SSH; normal pushes to `main` are approved.
+- Do NOT deploy anything outward-facing (tunnel routes, Telegram webhook) beyond what the build plan describes without the user's OK.
 - Never force-push.
 
 ## Handoff
 
-- Keep handoff notes in `tasks/build-v1/status.md`.
+- Keep handoff notes in `~/Projects/1.ongoing/cornellius-notes/tasks/build-v1/status.md` (the notes folder, not this repo).
