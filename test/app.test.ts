@@ -17,9 +17,16 @@ test('GET /health answers 200 with ok', async () => {
   }
 });
 
-test('config defaults to loopback on 8788 and requires DATABASE_URL', () => {
-  assert.throws(() => loadConfig({}), /DATABASE_URL/);
-  const config = loadConfig({ DATABASE_URL: 'postgresql://x' });
+const ENV = { DATABASE_URL: 'postgresql://x', TELEGRAM_BOT_TOKEN: '1:abc', TELEGRAM_USER_ID: '42', TELEGRAM_WEBHOOK_SECRET: 's' };
+
+test('config defaults to loopback on 8788 and requires the database and Telegram settings', () => {
+  for (const key of Object.keys(ENV)) {
+    assert.throws(() => loadConfig({ ...ENV, [key]: '' }), new RegExp(key));
+  }
+  assert.throws(() => loadConfig({ ...ENV, TELEGRAM_USER_ID: '@me' }), /numeric/);
+  const config = loadConfig(ENV);
+  assert.equal(config.telegram.userId, 42);
+  assert.equal(config.publicUrl, 'https://cornellius.lomos.dev');
   assert.equal(config.host, '127.0.0.1');
   assert.equal(config.port, 8788);
   assert.equal(config.studyDir, '/home/anggelomos/study');
