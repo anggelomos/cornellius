@@ -10,7 +10,8 @@
     "start": "node src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test 'test/**/*.test.ts'",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "db:verify": "node --env-file=.env scripts/verify-db.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

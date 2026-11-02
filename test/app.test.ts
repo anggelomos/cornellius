@@ -17,8 +17,9 @@ test('GET /health answers 200 with ok', async () => {
   }
 });
 
-test('config defaults to loopback on 8788', () => {
-  const config = loadConfig({});
+test('config defaults to loopback on 8788 and requires DATABASE_URL', () => {
+  assert.throws(() => loadConfig({}), /DATABASE_URL/);
+  const config = loadConfig({ DATABASE_URL: 'postgresql://x' });
   assert.equal(config.host, '127.0.0.1');
   assert.equal(config.port, 8788);
   assert.equal(config.studyDir, '/home/anggelomos/study');
