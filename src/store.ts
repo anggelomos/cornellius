@@ -38,6 +38,20 @@ export function createStore(db: Database) {
       return rows.length > 0;
     },
 
+    /** Open questions in a notebook, or the ones with no notebook when there's none, oldest first */
+    async openQuestions(notebookId: number | null) {
+      return db
+        .select()
+        .from(notes)
+        .where(and(eq(notes.type, 'question'), eq(notes.status, 'open'), notebookId === null ? isNull(notes.notebookId) : eq(notes.notebookId, notebookId)))
+        .orderBy(asc(notes.id));
+    },
+
+    /** Closes an open question; null if the note isn't an open question */
+    async closeQuestion(id: number): Promise<NoteRow | null> {
+      return first(await db.update(notes).set({ status: 'closed' }).where(and(eq(notes.id, id), eq(notes.type, 'question'), eq(notes.status, 'open'))).returning());
+    },
+
     /** Notes of these types created since `since` that still have no title */
     async untitledSince(since: Date, types: NoteRow['type'][]) {
       return db

@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { runMigrations, type Database } from '../src/db.ts';
@@ -49,4 +52,9 @@ export function fakeTelegram(opts: { failSend?: boolean } = {}) {
       editMessageText: record('editMessageText'),
     },
   };
+}
+
+/** An empty temporary folder, standing in for ~/study */
+export function tmpStudyDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'cornellius-study-'));
 }

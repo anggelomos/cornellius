@@ -1,7 +1,9 @@
 import { loadConfig } from './config.ts';
 import { createApp } from './app.ts';
+import { createCommands } from './commands.ts';
 import { createCore } from './core.ts';
 import { connectDb } from './db.ts';
+import { createNotebooks } from './notebooks.ts';
 import { createStore } from './store.ts';
 import { createTelegramApi } from './telegram.ts';
 import { createTelegramHandler } from './telegram-in.ts';
@@ -19,6 +21,10 @@ const titler = createTitler({
   log,
 });
 
+const notebooks = createNotebooks({ db: database.db, studyDir: config.studyDir, log });
+
+// The commands reply through the core, which routes commands to them
+const commands = createCommands({ notebooks, store, say: (text, replyTo) => core.say(text, replyTo), log });
 const core = createCore({
   store,
   telegram: createTelegramApi(config.telegram.botToken),
@@ -26,6 +32,7 @@ const core = createCore({
   log,
   afterSave: (note) => titler.queue(note),
   afterEdit: (note) => titler.queue(note),
+  onCommand: commands.handle,
 });
 await titler.resume().catch((err) => log.error({ err }, 'could not resume titles'));
 
