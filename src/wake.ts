@@ -17,6 +17,8 @@ export type WakePayload = {
   active_chapter: { n: number; name: string } | null;
   /** quiz_submitted and the quiz events */
   quiz?: { id?: number; chapter: number; kind: 'pre' | 'post' };
+  /** onboarding: the first question the service already asked */
+  onboarding?: { first_question: string };
   /** conversation_ended: why it ended */
   reason?: 'stop' | 'idle' | 'new_conversation';
   sent_at: string;

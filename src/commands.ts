@@ -2,7 +2,7 @@ import type { Logger } from './log.ts';
 import { UserError, type Notebooks } from './notebooks.ts';
 import type { Command } from './parse.ts';
 import type { Chapter } from './schema.ts';
-import type { Store } from './store.ts';
+import type { NotebookRow, Store } from './store.ts';
 import type { Update } from './telegram-in.ts';
 
 type MessageUpdate = Extract<Update, { kind: 'message' }>;
@@ -21,8 +21,8 @@ export function createCommands(deps: {
   store: Pick<Store, 'openQuestions' | 'closeQuestion' | 'noteByTelegramId'>;
   say: (text: string, replyToNoteId?: number | null) => Promise<void>;
   log: Logger;
-  /** After /notebook new: wakes the agent for onboarding (step 11) */
-  onboarding?: (notebookId: number) => Promise<void>;
+  /** After /notebook new: opens the onboarding conversation and wakes the agent (step 11, decision 56) */
+  onboarding?: (notebook: NotebookRow) => Promise<void>;
   /** /quiz (step 12) */
   quiz?: (args: string) => Promise<void>;
   /** /stop (step 11); returns false when no conversation is open */
@@ -41,7 +41,7 @@ export function createCommands(deps: {
     if (first!.toLowerCase() === 'new') {
       const nb = await notebooks.create(rest.join(' '));
       await say(`📓 Created ${nb.title} (${nb.slug}). It's now the current notebook, with its folder in ${notebooks.folder(nb.slug)}.`);
-      await deps.onboarding?.(nb.id);
+      await deps.onboarding?.(nb);
       return;
     }
     const before = await notebooks.current();

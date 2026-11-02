@@ -25,7 +25,7 @@ async function setup() {
   const onboarded: number[] = [];
   const nbs = createNotebooks({ db, studyDir, log });
   let core: ReturnType<typeof createCore>;
-  const commands = createCommands({ notebooks: nbs, store, say: (t, r) => core.say(t, r), log, onboarding: async (id) => void onboarded.push(id) });
+  const commands = createCommands({ notebooks: nbs, store, say: (t, r) => core.say(t, r), log, onboarding: async (nb) => void onboarded.push(nb.id) });
   core = createCore({ store, telegram: tg.api, chatId: 42, log, onCommand: commands.handle });
   /** Sends a message and returns the bot's replies to it */
   const send = async (text: string, replyTo: number | null = null) => {

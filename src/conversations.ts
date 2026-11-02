@@ -6,6 +6,15 @@ import type { NoteRow, NotebookRow, Store } from './store.ts';
 import type { WakeEvent, WakePayload, Waker } from './wake.ts';
 
 export const IDLE_MS = 60 * 60_000;
+
+/** The first onboarding question, asked by the service right away so I know onboarding has started (decision 56) */
+export const onboardingFirstQuestion = (title: string) => `Why are you taking ${title}, and what do you want to get out of it?`;
+
+/** The onboarding opener: a two-sentence explanation, then the first question */
+export const onboardingIntro = (title: string) =>
+  `🧭 Quick onboarding for ${title}: Cornellius will ask you a few questions (why you're taking it, your goals, what you already know, ` +
+  `time per week) so it can tailor your notes and quizzes. Just reply here, no @ needed, or send /stop to skip it.\n\n` +
+  `First question: ${onboardingFirstQuestion(title)}`;
 /** The reply to /stop; also how a restart tells a stopped conversation from one still open */
 export const STOPPED_TEXT = '👋 Conversation ended.';
 
@@ -89,13 +98,18 @@ export function createConversations(opts: {
       void waker.send(await payload('message', { conversation_id: note.conversationId, message: brief(note), replied_to: parent && brief(parent) }));
     },
 
-    /** /notebook new: the onboarding talk is a conversation, so my answers reach the agent */
-    async startOnboarding() {
+    /**
+     * /notebook new: the onboarding talk is a conversation, so my answers reach the agent. The service opens it with
+     * a short explanation and the first question right away; the agent gets that question in the onboarding event,
+     * waits for my answer and goes on from there (decision 56).
+     */
+    async startOnboarding(notebook: NotebookRow) {
       if (open) await end('new_conversation');
       const id = newId();
       arm(id, idleMs);
-      log.info({ conversationId: id }, 'onboarding conversation opened');
-      void waker.send(await payload('onboarding', { conversation_id: id }));
+      log.info({ conversationId: id, notebookId: notebook.id }, 'onboarding conversation opened');
+      await opts.say(onboardingIntro(notebook.title));
+      void waker.send(await payload('onboarding', { conversation_id: id, onboarding: { first_question: onboardingFirstQuestion(notebook.title) } }, notebook));
     },
 
     /**

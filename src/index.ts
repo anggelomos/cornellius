@@ -60,7 +60,7 @@ const commands = createCommands({
   store,
   say,
   log,
-  onboarding: () => conversations.startOnboarding(),
+  onboarding: (nb) => conversations.startOnboarding(nb),
   stop: () => conversations.stop(),
   quiz: (args) => offers.quizCommand(args),
 });
