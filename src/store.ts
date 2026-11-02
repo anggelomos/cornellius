@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull } from 'drizzle-orm';
 import type { Database } from './db.ts';
 import { notebooks, notes } from './schema.ts';
 
@@ -30,6 +30,21 @@ export function createStore(db: Database) {
 
     async updateNote(id: number, set: Partial<NewNote>): Promise<NoteRow | null> {
       return first(await db.update(notes).set(set).where(eq(notes.id, id)).returning());
+    },
+
+    /** Writes a title only while the note still has the body it was made from; true if it was written */
+    async setTitle(id: number, body: string, title: string): Promise<boolean> {
+      const rows = await db.update(notes).set({ title }).where(and(eq(notes.id, id), eq(notes.body, body))).returning({ id: notes.id });
+      return rows.length > 0;
+    },
+
+    /** Notes of these types created since `since` that still have no title */
+    async untitledSince(since: Date, types: NoteRow['type'][]) {
+      return db
+        .select({ id: notes.id, type: notes.type, body: notes.body })
+        .from(notes)
+        .where(and(isNull(notes.title), gte(notes.createdAt, since), inArray(notes.type, types)))
+        .orderBy(asc(notes.id));
     },
   };
 }

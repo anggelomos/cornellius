@@ -24,7 +24,9 @@ export async function testDb() {
 /** A logger that keeps its lines, for assertions */
 export function memLog() {
   const lines: { level: string; obj: unknown; msg?: string }[] = [];
-  const at = (level: string) => (obj: unknown, msg?: string) => void lines.push({ level, obj, msg });
+  // pino also takes a lone message string
+  const at = (level: string) => (obj: unknown, msg?: string) =>
+    void lines.push(typeof obj === 'string' ? { level, obj: {}, msg: obj } : { level, obj, msg });
   const log = { info: at('info'), warn: at('warn'), error: at('error'), debug: at('debug') } as unknown as Logger;
   return { log, lines };
 }

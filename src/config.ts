@@ -20,6 +20,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     studyDir: env.STUDY_DIR ?? '/home/anggelomos/study',
     // Role cornellius on 127.0.0.1:5433 (host networking); written by scripts/bootstrap-db.sh
     databaseUrl: required(env, 'DATABASE_URL'),
+    titles: {
+      // Optional until U2: without a key, notes save and titles stay empty
+      openRouterApiKey: env.OPENROUTER_API_KEY || undefined,
+      model: env.TITLE_MODEL || 'xiaomi/mimo-v2.6-pro',
+    },
     telegram: {
       botToken: required(env, 'TELEGRAM_BOT_TOKEN'),
       /** Me: the only user the bot listens to; in a private chat it's also the chat id */

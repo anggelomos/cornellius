@@ -27,6 +27,8 @@ test('config defaults to loopback on 8788 and requires the database and Telegram
   const config = loadConfig(ENV);
   assert.equal(config.telegram.userId, 42);
   assert.equal(config.publicUrl, 'https://cornellius.lomos.dev');
+  assert.equal(config.titles.openRouterApiKey, undefined);
+  assert.equal(config.titles.model, 'xiaomi/mimo-v2.6-pro');
   assert.equal(config.host, '127.0.0.1');
   assert.equal(config.port, 8788);
   assert.equal(config.studyDir, '/home/anggelomos/study');

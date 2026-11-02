@@ -5,18 +5,29 @@ import { connectDb } from './db.ts';
 import { createStore } from './store.ts';
 import { createTelegramApi } from './telegram.ts';
 import { createTelegramHandler } from './telegram-in.ts';
+import { createOpenRouterModel, createTitler } from './titles.ts';
 import { logger as log } from './log.ts';
 
 const config = loadConfig();
 const database = await connectDb(config.databaseUrl);
 log.info('connected to Postgres, migrations applied');
 
+const store = createStore(database.db);
+const titler = createTitler({
+  model: config.titles.openRouterApiKey ? createOpenRouterModel({ apiKey: config.titles.openRouterApiKey, model: config.titles.model }) : null,
+  store,
+  log,
+});
+
 const core = createCore({
-  store: createStore(database.db),
+  store,
   telegram: createTelegramApi(config.telegram.botToken),
   chatId: config.telegram.userId,
   log,
+  afterSave: (note) => titler.queue(note),
+  afterEdit: (note) => titler.queue(note),
 });
+await titler.resume().catch((err) => log.error({ err }, 'could not resume titles'));
 
 const telegram = createTelegramHandler({
   secret: config.telegram.webhookSecret,
