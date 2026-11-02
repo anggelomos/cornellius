@@ -1,6 +1,9 @@
 import { loadConfig } from './config.ts';
 import { createApp } from './app.ts';
+import { createCore } from './core.ts';
 import { connectDb } from './db.ts';
+import { createStore } from './store.ts';
+import { createTelegramApi } from './telegram.ts';
 import { createTelegramHandler } from './telegram-in.ts';
 import { logger as log } from './log.ts';
 
@@ -8,15 +11,18 @@ const config = loadConfig();
 const database = await connectDb(config.databaseUrl);
 log.info('connected to Postgres, migrations applied');
 
-// Step 5: updates are only logged (never their text); saving and replying come in steps 6 and 7
+const core = createCore({
+  store: createStore(database.db),
+  telegram: createTelegramApi(config.telegram.botToken),
+  chatId: config.telegram.userId,
+  log,
+});
+
 const telegram = createTelegramHandler({
   secret: config.telegram.webhookSecret,
   myUserId: config.telegram.userId,
   log,
-  onUpdate: async (u) => {
-    if (u.kind === 'callback_query') log.info({ updateId: u.updateId, kind: u.kind, messageId: u.messageId }, 'telegram update received');
-    else log.info({ updateId: u.updateId, kind: u.kind, messageId: u.messageId, chars: u.text.length }, 'telegram update received');
-  },
+  onUpdate: core.handleUpdate,
 });
 
 const server = createApp({ telegram: telegram.handler }).listen(config.port, config.host, () => {

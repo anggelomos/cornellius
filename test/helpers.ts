@@ -28,3 +28,23 @@ export function memLog() {
   const log = { info: at('info'), warn: at('warn'), error: at('error'), debug: at('debug') } as unknown as Logger;
   return { log, lines };
 }
+
+/** A Telegram API that records calls; sent messages get ids from 1000 up */
+export function fakeTelegram(opts: { failSend?: boolean } = {}) {
+  const calls: { method: string; args: unknown[] }[] = [];
+  let nextId = 1000;
+  const record = (method: string) => async (...args: unknown[]) => void calls.push({ method, args });
+  return {
+    calls,
+    api: {
+      async sendMessage(...args: unknown[]) {
+        calls.push({ method: 'sendMessage', args });
+        if (opts.failSend) throw new Error('Telegram sendMessage failed: Bad Gateway');
+        return nextId++;
+      },
+      setMessageReaction: record('setMessageReaction'),
+      answerCallbackQuery: record('answerCallbackQuery'),
+      editMessageText: record('editMessageText'),
+    },
+  };
+}

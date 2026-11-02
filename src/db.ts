@@ -34,7 +34,9 @@ export async function runMigrations(db: Database) {
 
 /** Connects to Postgres as the cornellius role and applies pending migrations */
 export async function connectDb(url: string) {
-  const pool = new pg.Pool({ connectionString: url, max: 5 });
+  // Fail fast when Postgres is down, so I get the error text instead of a silent wait
+  const pool = new pg.Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 5_000 });
+  pool.on('error', () => {}); // an idle client dropped by Postgres; the next query reconnects
   const db = drizzle({ client: pool }) as unknown as Database;
   await runMigrations(db);
   return { db, close: () => pool.end() };

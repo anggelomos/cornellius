@@ -1,0 +1,152 @@
+import type { Logger } from './log.ts';
+import { parseMessage, type Command, type Parsed } from './parse.ts';
+import type { NoteRow, Store } from './store.ts';
+import type { InlineButton, TelegramApi } from './telegram.ts';
+import type { Update } from './telegram-in.ts';
+
+export const SAVED_REACTION = '👍';
+export const SAVE_FAILED_TEXT = "⚠️ I couldn't save that. Please send it again in a moment.";
+export const HELP_TEXT = [
+  'Notes: "- " concept, "!" action, "?" question, no prefix a plain note.',
+  'Start a message with "@" (or "?@", "-@", "!@") to ask Cornellius.',
+  'Commands: /notebook, /chapter, /quiz, /questions, /close (as a reply to a question), /stop.',
+].join('\n');
+
+export type OutgoingType = 'agent_reply' | 'bot_message';
+
+export type SendOptions = {
+  type: OutgoingType;
+  /** The note this message answers: a Telegram reply to it, and notes.reply_to */
+  replyToNoteId?: number | null;
+  buttons?: InlineButton[];
+  conversationId?: string | null;
+};
+
+type NoteParsed = Extract<Parsed, { kind: 'note' }>;
+
+export type CoreDeps = {
+  store: Store;
+  telegram: Pick<TelegramApi, 'sendMessage' | 'setMessageReaction' | 'answerCallbackQuery' | 'editMessageText'>;
+  /** My Telegram user id, which is also the chat id of our private chat */
+  chatId: number;
+  log: Logger;
+  /** Runs after a new note of mine is saved and reacted to (titles, wake-ups) */
+  afterSave?: (note: NoteRow, parsed: NoteParsed) => void | Promise<void>;
+  /** Runs after an edit changed a note (titles) */
+  afterEdit?: (note: NoteRow) => void | Promise<void>;
+  /** Handles a command; until the commands step it only answers that it isn't there yet */
+  onCommand?: (command: Command, args: string, update: Extract<Update, { kind: 'message' }>) => Promise<void>;
+};
+
+/**
+ * The note service (decisions 4, 7, 29, 45, 46): stores each of my messages by its prefix and reacts 👍, links
+ * replies, applies edits, and stores every outgoing message after it's sent.
+ */
+export function createCore(deps: CoreDeps) {
+  const { store, telegram, chatId, log } = deps;
+
+  /** Sends a message, then stores it with its Telegram id. A failed send throws; a failed store is only logged */
+  async function send(text: string, opts: SendOptions): Promise<{ messageId: number; note: NoteRow | null }> {
+    const replyTo = opts.replyToNoteId ? await store.getNote(opts.replyToNoteId).catch(() => null) : null;
+    const messageId = await telegram.sendMessage(chatId, text, { replyTo: replyTo?.telegramMessageId ?? undefined, buttons: opts.buttons });
+    try {
+      const note = await store.insertNote({
+        type: opts.type,
+        body: text,
+        telegramMessageId: messageId,
+        replyTo: opts.replyToNoteId ?? null,
+        conversationId: opts.conversationId ?? null,
+      });
+      return { messageId, note };
+    } catch (err) {
+      log.error({ err, messageId, type: opts.type }, 'sent message not stored');
+      return { messageId, note: null };
+    }
+  }
+
+  /** A bot_message that never throws: used for errors and command replies */
+  async function say(text: string, replyToNoteId?: number | null) {
+    try {
+      await send(text, { type: 'bot_message', replyToNoteId });
+    } catch (err) {
+      log.error({ err }, 'could not send a message');
+    }
+  }
+
+  async function handleMessage(u: Extract<Update, { kind: 'message' }>) {
+    const parsed = parseMessage(u.text);
+    if (parsed.kind === 'unknown_command') return say(HELP_TEXT);
+    if (parsed.kind === 'command') {
+      if (deps.onCommand) return deps.onCommand(parsed.command, parsed.args, u);
+      return say(`/${parsed.command} isn't available yet.`);
+    }
+
+    let note: NoteRow | null;
+    try {
+      const notebook = await store.currentNotebook();
+      const replyTo = u.replyToMessageId ? await store.noteByTelegramId(u.replyToMessageId) : null;
+      note = await store.insertNote({
+        type: parsed.type,
+        body: parsed.body,
+        notebookId: notebook?.id ?? null,
+        chapter: notebook?.activeChapter ?? null,
+        telegramMessageId: u.messageId,
+        replyTo: replyTo?.id ?? null,
+        status: parsed.type === 'question' ? 'open' : null,
+        createdAt: u.date,
+      });
+    } catch (err) {
+      log.error({ err, messageId: u.messageId }, 'note not saved');
+      return say(SAVE_FAILED_TEXT);
+    }
+    if (!note) {
+      log.info({ messageId: u.messageId }, 'note already stored; redelivery skipped');
+      return;
+    }
+    log.info({ noteId: note.id, type: note.type, wake: parsed.wake }, 'note saved');
+
+    try {
+      await telegram.setMessageReaction(chatId, u.messageId, SAVED_REACTION);
+    } catch (err) {
+      log.warn({ err, noteId: note.id }, 'reaction failed');
+    }
+    await deps.afterSave?.(note, parsed);
+  }
+
+  async function handleEdit(u: Extract<Update, { kind: 'edited_message' }>) {
+    const parsed = parseMessage(u.text);
+    const existing = await store.noteByTelegramId(u.messageId);
+    // Edits of commands, of messages that were never stored, or into a command leave everything as it was
+    if (!existing || parsed.kind !== 'note' || existing.type === 'agent_reply' || existing.type === 'bot_message') {
+      log.info({ messageId: u.messageId }, 'edit ignored');
+      return;
+    }
+    const status = parsed.type !== 'question' ? null : existing.type === 'question' ? existing.status : 'open';
+    const changed = parsed.type !== existing.type || parsed.body !== existing.body;
+    const note = await store.updateNote(existing.id, {
+      type: parsed.type,
+      body: parsed.body,
+      status,
+      // A new text needs a new title; the title step re-queues it
+      ...(changed ? { title: null } : {}),
+      editedAt: u.editDate,
+    });
+    log.info({ noteId: existing.id, type: parsed.type }, 'note edited');
+    if (note && changed) await deps.afterEdit?.(note);
+  }
+
+  async function handleCallback(u: Extract<Update, { kind: 'callback_query' }>) {
+    // Quiz offers come in a later step; until then, just stop the button's spinner
+    await telegram.answerCallbackQuery(u.callbackQueryId).catch((err) => log.warn({ err }, 'answerCallbackQuery failed'));
+  }
+
+  async function handleUpdate(u: Update) {
+    if (u.kind === 'message') return handleMessage(u);
+    if (u.kind === 'edited_message') return handleEdit(u);
+    return handleCallback(u);
+  }
+
+  return { handleUpdate, send, say };
+}
+
+export type Core = ReturnType<typeof createCore>;
