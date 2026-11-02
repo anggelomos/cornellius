@@ -46,8 +46,9 @@ export function createConversations(opts: {
     open = { id, timer: schedule(() => void (ending = end('idle')), ms) };
   }
 
-  async function payload(event: WakeEvent, extra: Partial<WakePayload> & { conversation_id: string | null }): Promise<WakePayload> {
-    const nb: NotebookRow | null = await notebooks.current().catch(() => null);
+  /** The payload, about the current notebook unless another one is given */
+  async function payload(event: WakeEvent, extra: Partial<WakePayload> & { conversation_id: string | null }, notebook?: NotebookRow): Promise<WakePayload> {
+    const nb: NotebookRow | null = notebook ?? (await notebooks.current().catch(() => null));
     const chapter = nb?.chapters.find((c) => c.n === nb.activeChapter);
     return {
       event,
@@ -97,9 +98,12 @@ export function createConversations(opts: {
       void waker.send(await payload('onboarding', { conversation_id: id }));
     },
 
-    /** Quiz events (create_*_chapter_quiz, quiz_submitted) go out with the open conversation's id, if any */
-    async event(event: Exclude<WakeEvent, 'message' | 'onboarding' | 'conversation_ended'>, quiz: WakePayload['quiz']) {
-      void waker.send(await payload(event, { conversation_id: open?.id ?? null, quiz }));
+    /**
+     * Quiz events (create_*_chapter_quiz, quiz_submitted) go out with the open conversation's id, if any, about the
+     * quiz's notebook (which may not be the current one any more)
+     */
+    async event(event: Exclude<WakeEvent, 'message' | 'onboarding' | 'conversation_ended'>, quiz: WakePayload['quiz'], notebook?: NotebookRow) {
+      void waker.send(await payload(event, { conversation_id: open?.id ?? null, quiz }, notebook));
     },
 
     /** /stop: false when there's no conversation to end */

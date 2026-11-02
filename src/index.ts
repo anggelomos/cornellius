@@ -6,6 +6,7 @@ import { createCore } from './core.ts';
 import { connectDb } from './db.ts';
 import { mcpRouter } from './mcp.ts';
 import { createNotebooks } from './notebooks.ts';
+import { createOffers } from './offers.ts';
 import { createQueryRunner } from './query-sql.ts';
 import { createStore } from './store.ts';
 import { createTelegramApi } from './telegram.ts';
@@ -25,7 +26,16 @@ const titler = createTitler({
   log,
 });
 
-const notebooks = createNotebooks({ db: database.db, studyDir: config.studyDir, log });
+const notebooks = createNotebooks({
+  db: database.db,
+  studyDir: config.studyDir,
+  log,
+  // Opening a chapter for the first time offers a pre-quiz, finishing one a post-quiz
+  events: {
+    chapterOpened: (nb, chapter, firstOpen) => offers.chapterOpened(nb, chapter, firstOpen),
+    chapterDone: (nb, chapter) => offers.chapterDone(nb, chapter),
+  },
+});
 
 // The pieces below reply through the core, which is built last and routes to them
 const say = (text: string, replyTo?: number | null) => core.say(text, replyTo);
@@ -46,10 +56,12 @@ const commands = createCommands({
   log,
   onboarding: () => conversations.startOnboarding(),
   stop: () => conversations.stop(),
+  quiz: (args) => offers.quizCommand(args),
 });
+const telegramApi = createTelegramApi(config.telegram.botToken);
 const core = createCore({
   store,
-  telegram: createTelegramApi(config.telegram.botToken),
+  telegram: telegramApi,
   chatId: config.telegram.userId,
   log,
   conversationIdFor: (parsed) => conversations.idFor(parsed),
@@ -60,7 +72,9 @@ const core = createCore({
   },
   afterEdit: (note) => titler.queue(note),
   onCommand: commands.handle,
+  onCallback: (u) => offers.handleCallback(u),
 });
+const offers = createOffers({ notebooks, store, core, telegram: telegramApi, conversations, chatId: config.telegram.userId, log });
 await conversations.resume().catch((err) => log.error({ err }, 'could not resume the conversation'));
 await titler.resume().catch((err) => log.error({ err }, 'could not resume titles'));
 

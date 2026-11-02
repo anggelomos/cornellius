@@ -146,6 +146,10 @@ export function createNotebooks(opts: { db: Database; studyDir: string; log: Log
     requireCurrent,
     bySlug,
 
+    async byId(id: number) {
+      return (await db.select().from(notebooks).where(eq(notebooks.id, id)).limit(1))[0] ?? null;
+    },
+
     async list() {
       return db.select().from(notebooks).orderBy(asc(notebooks.createdAt), asc(notebooks.id));
     },
@@ -175,8 +179,11 @@ export function createNotebooks(opts: { db: Database; studyDir: string; log: Log
       });
     },
 
-    /** /chapter <n>: sets the active chapter, turns a todo chapter active, and offers a pre-quiz the first time */
-    async openChapter(n: number) {
+    /**
+     * /chapter <n>: sets the active chapter, turns a todo chapter active, and offers a pre-quiz the first time.
+     * `announce` runs before the events, so a command's reply comes before the offer.
+     */
+    async openChapter(n: number, opts: { announce?: (r: { notebook: NotebookRow; chapter: Chapter }) => Promise<void> } = {}) {
       const nb = await requireCurrent();
       if (!nb.chapters.length) throw new UserError(`${nb.title} has no chapters yet. Ask Cornellius to set up its material.`);
       const chapter = nb.chapters.find((c) => c.n === n);
@@ -186,12 +193,13 @@ export function createNotebooks(opts: { db: Database; studyDir: string; log: Log
       const opened = updated.chapters.find((c) => c.n === n)!;
       const firstOpen = !opened.preOfferedAt;
       log.info({ notebookId: nb.id, chapter: n, firstOpen }, 'chapter opened');
+      await opts.announce?.({ notebook: updated, chapter: opened });
       await events.chapterOpened?.(updated, opened, firstOpen);
       return { notebook: updated, chapter: opened, firstOpen };
     },
 
     /** /chapter done: the active chapter is done; when every chapter is done, the notebook is completed */
-    async finishChapter() {
+    async finishChapter(opts: { announce?: (r: { notebook: NotebookRow; chapter: Chapter; completed: boolean }) => Promise<void> } = {}) {
       const nb = await requireCurrent();
       const chapter = nb.chapters.find((c) => c.n === nb.activeChapter);
       if (!chapter) throw new UserError('No active chapter. Set one with /chapter <n>.');
@@ -201,6 +209,7 @@ export function createNotebooks(opts: { db: Database; studyDir: string; log: Log
       const updated = await saveChapters(nb.id, { chapters, ...(completed ? { status: 'completed' as const } : {}) });
       const done = updated.chapters.find((c) => c.n === chapter.n)!;
       log.info({ notebookId: nb.id, chapter: chapter.n, completed }, 'chapter done');
+      await opts.announce?.({ notebook: updated, chapter: done, completed });
       await events.chapterDone?.(updated, done, completed);
       return { notebook: updated, chapter: done, completed };
     },

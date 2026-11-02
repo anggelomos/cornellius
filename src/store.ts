@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, max, min, or, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, max, min, or, type SQL } from 'drizzle-orm';
 import type { Database } from './db.ts';
 import { notebooks, notes, quizItems, quizzes } from './schema.ts';
 
@@ -99,6 +99,12 @@ export function createStore(db: Database) {
 
     async notebookSlugs(): Promise<Map<number, string>> {
       return new Map((await db.select({ id: notebooks.id, slug: notebooks.slug }).from(notebooks)).map((r) => [r.id, r.slug]));
+    },
+
+    /** How many quizzes a notebook's chapter has had */
+    async quizCount(notebookId: number, chapter: number) {
+      const [r] = await db.select({ n: count() }).from(quizzes).where(and(eq(quizzes.notebookId, notebookId), eq(quizzes.chapter, chapter)));
+      return r?.n ?? 0;
     },
 
     /** Quizzes with their items in order, newest first (decision 53) */

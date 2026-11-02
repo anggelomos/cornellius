@@ -60,12 +60,13 @@ export function createCommands(deps: {
       return say([`📖 ${nb.title}:`, ...lines, '', 'Open one with /chapter <n>; finish the active one with /chapter done.'].join('\n'));
     }
     if (args.toLowerCase() === 'done') {
-      const { notebook: nb, chapter: ch, completed } = await notebooks.finishChapter();
-      return say(`✅ Chapter ${ch.n}. ${ch.name} is done.${completed ? `\n🎉 That was the last one: ${nb.title} is completed.` : ''}`);
+      await notebooks.finishChapter({
+        announce: ({ notebook: nb, chapter: ch, completed }) => say(`✅ Chapter ${ch.n}. ${ch.name} is done.${completed ? `\n🎉 That was the last one: ${nb.title} is completed.` : ''}`),
+      });
+      return;
     }
     if (!/^\d+$/.test(args)) return say('Use /chapter (list), /chapter <n> (open chapter n) or /chapter done.');
-    const { chapter: ch } = await notebooks.openChapter(Number(args));
-    return say(`📖 Chapter ${ch.n}. ${ch.name} is now the active chapter.`);
+    await notebooks.openChapter(Number(args), { announce: ({ chapter: ch }) => say(`📖 Chapter ${ch.n}. ${ch.name} is now the active chapter.`) });
   }
 
   async function questions() {

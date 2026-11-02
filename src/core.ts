@@ -34,6 +34,8 @@ export type CoreDeps = {
   afterSave?: (note: NoteRow, parsed: NoteParsed) => void | Promise<void>;
   /** Runs after an edit changed a note (titles) */
   afterEdit?: (note: NoteRow) => void | Promise<void>;
+  /** Handles a button tap (the quiz offers); without it, taps are only answered */
+  onCallback?: (update: Extract<Update, { kind: 'callback_query' }>) => Promise<void>;
   /** The conversation id a new note gets (the open one, or a new one when it wakes the agent) */
   conversationIdFor?: (parsed: NoteParsed) => string | null;
   /** The open conversation's id, which outgoing messages carry */
@@ -148,7 +150,7 @@ export function createCore(deps: CoreDeps) {
   }
 
   async function handleCallback(u: Extract<Update, { kind: 'callback_query' }>) {
-    // Quiz offers come in a later step; until then, just stop the button's spinner
+    if (deps.onCallback) return deps.onCallback(u);
     await telegram.answerCallbackQuery(u.callbackQueryId).catch((err) => log.warn({ err }, 'answerCallbackQuery failed'));
   }
 

@@ -1,7 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { asc, eq } from 'drizzle-orm';
 import { createCommands } from '../src/commands.ts';
 import { createConversations, STOPPED_TEXT } from '../src/conversations.ts';
@@ -9,45 +7,8 @@ import { createCore } from '../src/core.ts';
 import { createNotebooks } from '../src/notebooks.ts';
 import { notebooks, notes } from '../src/schema.ts';
 import { createStore } from '../src/store.ts';
-import { createWaker, WAKE_FAILED_TEXT, type WakePayload } from '../src/wake.ts';
-import { fakeTelegram, memLog, testDb, tmpStudyDir } from './helpers.ts';
-
-/** A real HTTP receiver standing in for the Grok routine; it can be told to fail */
-async function testReceiver() {
-  const got: WakePayload[] = [];
-  const auth: string[] = [];
-  let status = 200;
-  const server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => (body += c));
-    req.on('end', () => {
-      auth.push(req.headers.authorization ?? '');
-      if (status === 200) got.push(JSON.parse(body));
-      res.writeHead(status).end();
-    });
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/hook`, got, auth, fail: (s: number) => (status = s), close: () => server.close() };
-}
-
-/** Timers fired by hand */
-function manualClock(start: Date) {
-  let t = start.getTime();
-  const timers: { fn: () => void; at: number; live: boolean }[] = [];
-  return {
-    now: () => new Date(t),
-    schedule: (fn: () => void, ms: number) => {
-      const timer = { fn, at: t + ms, live: true };
-      timers.push(timer);
-      return { cancel: () => (timer.live = false) };
-    },
-    /** Moves time forward and fires what's due */
-    advance(ms: number) {
-      t += ms;
-      for (const timer of timers) if (timer.live && timer.at <= t) (timer.live = false), timer.fn();
-    },
-  };
-}
+import { createWaker, WAKE_FAILED_TEXT } from '../src/wake.ts';
+import { fakeTelegram, manualClock, memLog, testDb, testReceiver, tmpStudyDir } from './helpers.ts';
 
 /** A valid uuid for conversation n */
 const cid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
