@@ -17,11 +17,25 @@ export type WakePayload = {
   active_chapter: { n: number; name: string } | null;
   /** quiz_submitted and the quiz events */
   quiz?: { id?: number; chapter: number; kind: 'pre' | 'post' };
-  /** onboarding: the first question the service already asked */
-  onboarding?: { first_question: string };
+  /** The onboarding event, and every message event in an onboarding conversation (decisions 57–61) */
+  onboarding?: OnboardingField;
   /** conversation_ended: why it ended */
   reason?: 'stop' | 'idle' | 'new_conversation';
   sent_at: string;
+};
+
+export type OnboardingField = {
+  /** start: the service just sent the intro and Q1; resume: /onboarding after a pause; answer: a message of mine */
+  phase: 'start' | 'resume' | 'answer';
+  stage: 'waiting_material' | 'active' | 'paused' | 'done';
+  /** The guiding question (1–9) asked last, as recorded with onboarding_progress */
+  last_question: number | null;
+  /** From material_ready, for Q6 */
+  key_concepts: string[];
+  /** Every conversation of this onboarding, oldest first: my earlier answers are the notes in them */
+  conversation_ids: string[];
+  /** start only: Q1, which the service already sent */
+  first_question?: string;
 };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

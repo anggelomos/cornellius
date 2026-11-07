@@ -1,7 +1,7 @@
 /** The note types I write; agent_reply and bot_message are only for outgoing messages */
 export type MyNoteType = 'concept' | 'action' | 'question' | 'note';
 
-export const COMMANDS = ['notebook', 'chapter', 'quiz', 'stop', 'close', 'questions'] as const;
+export const COMMANDS = ['notebook', 'chapter', 'quiz', 'stop', 'close', 'questions', 'onboarding'] as const;
 export type Command = (typeof COMMANDS)[number];
 
 export type Parsed =

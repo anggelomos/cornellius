@@ -37,6 +37,24 @@ export type Chapter = {
   doneAt: string | null;
 };
 
+/**
+ * notebooks.onboarding (decisions 57–62). Null on notebooks from before it, which count as waiting for material.
+ * - waiting_material: created; Cornellius processes the material in its own Grok chat, then I tap Yes
+ * - active: the onboarding conversation is open; paused: it ended (/stop, idle, restart) before the agent finished
+ * - done: the agent called onboarding_progress with done
+ */
+export type Onboarding = {
+  stage: 'waiting_material' | 'active' | 'paused' | 'done';
+  /** Recorded by the agent's material_ready call once the chapters are synced and their files exist */
+  material: { readyAt: string; concepts: string[] } | null;
+  /** The guiding question (1–9) the agent asked last, from onboarding_progress */
+  lastQuestion: number | null;
+  /** Every conversation the onboarding talk used, oldest first; my answers are the notes in them */
+  conversationIds: string[];
+  startedAt: string | null;
+  doneAt: string | null;
+};
+
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 
 export const notebooks = cornellius.table(
@@ -51,6 +69,7 @@ export const notebooks = cornellius.table(
     activeChapter: integer('active_chapter'),
     chapters: jsonb('chapters').$type<Chapter[]>().notNull().default([]),
     createdAt: createdAt(),
+    onboarding: jsonb('onboarding').$type<Onboarding>(),
   },
   (t) => [uniqueIndex('notebooks_one_current').on(t.current).where(sql`${t.current}`)],
 );

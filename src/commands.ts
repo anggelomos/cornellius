@@ -13,7 +13,7 @@ const STATUS_ICON: Record<Chapter['status'], string> = { todo: '⬜', active: '�
 const short = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
 /**
- * The Telegram commands (decisions 18–20, 42, 43). Replies go out as bot messages through `say`; commands are
+ * The Telegram commands (decisions 18–20, 42, 43, 57, 61). Replies go out as bot messages through `say`; commands are
  * never saved as notes. Quiz and conversation commands are filled in by later steps through the hooks.
  */
 export function createCommands(deps: {
@@ -21,8 +21,10 @@ export function createCommands(deps: {
   store: Pick<Store, 'openQuestions' | 'closeQuestion' | 'noteByTelegramId'>;
   say: (text: string, replyToNoteId?: number | null) => Promise<void>;
   log: Logger;
-  /** After /notebook new: opens the onboarding conversation and wakes the agent (step 11, decision 56) */
-  onboarding?: (notebook: NotebookRow) => Promise<void>;
+  /** After /notebook new: asks for the material, with Yes and No (decision 57) */
+  notebookCreated?: (notebook: NotebookRow) => Promise<void>;
+  /** /onboarding: starts it once the material is ready, or resumes it (decision 61) */
+  onboarding?: () => Promise<void>;
   /** /quiz (step 12) */
   quiz?: (args: string) => Promise<void>;
   /** /stop (step 11); returns false when no conversation is open */
@@ -41,7 +43,7 @@ export function createCommands(deps: {
     if (first!.toLowerCase() === 'new') {
       const nb = await notebooks.create(rest.join(' '));
       await say(`📓 Created ${nb.title} (${nb.slug}). It's now the current notebook, with its folder in ${notebooks.folder(nb.slug)}.`);
-      await deps.onboarding?.(nb);
+      await deps.notebookCreated?.(nb);
       return;
     }
     const before = await notebooks.current();
@@ -102,6 +104,9 @@ export function createCommands(deps: {
         case 'quiz':
           if (deps.quiz) return await deps.quiz(args);
           return await say("Quizzes aren't available yet.");
+        case 'onboarding':
+          if (deps.onboarding) return await deps.onboarding();
+          return await say("Onboarding isn't available yet.");
         case 'stop':
           if (deps.stop && (await deps.stop())) return;
           return await say('No conversation is open.');

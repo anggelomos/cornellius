@@ -9,6 +9,7 @@ import { internalRouter } from './internal.ts';
 import { mcpRouter } from './mcp.ts';
 import { createNotebooks } from './notebooks.ts';
 import { createOffers } from './offers.ts';
+import { createOnboarding } from './onboarding.ts';
 import { createQueryRunner } from './query-sql.ts';
 import { createQuizWaiter } from './quiz-waiter.ts';
 import { createQuizService } from './quizzes.ts';
@@ -54,13 +55,25 @@ const waker = createWaker({
     if (payload.event !== 'conversation_ended') await say(WAKE_FAILED_TEXT);
   },
 });
-const conversations = createConversations({ store, notebooks, waker, say, log });
+const conversations = createConversations({
+  store,
+  notebooks,
+  waker,
+  say,
+  log,
+  onboarding: {
+    info: (id, phase) => onboarding.hooks.info(id, phase),
+    ended: (id, reason) => onboarding.hooks.ended(id, reason),
+    notebookFor: (cid) => onboarding.hooks.notebookFor(cid),
+  },
+});
 const commands = createCommands({
   notebooks,
   store,
   say,
   log,
-  onboarding: (nb) => conversations.startOnboarding(nb),
+  notebookCreated: (nb) => onboarding.materialRequest(nb),
+  onboarding: () => onboarding.command(),
   stop: () => conversations.stop(),
   quiz: (args) => offers.quizCommand(args),
 });
@@ -78,10 +91,13 @@ const core = createCore({
   },
   afterEdit: (note) => titler.queue(note),
   onCommand: commands.handle,
-  onCallback: (u) => offers.handleCallback(u),
+  // m: is the material request, q: the quiz offers
+  onCallback: (u) => (u.data.startsWith('m:') ? onboarding.handleCallback(u) : offers.handleCallback(u)),
 });
 const offers = createOffers({ notebooks, store, core, telegram: telegramApi, conversations, chatId: config.telegram.userId, log });
-await conversations.resume().catch((err) => log.error({ err }, 'could not resume the conversation'));
+const onboarding = createOnboarding({ notebooks, conversations, core, telegram: telegramApi, chatId: config.telegram.userId, log });
+const resumed = await conversations.resume().catch((err) => (log.error({ err }, 'could not resume the conversation'), null));
+await onboarding.reconcile(resumed).catch((err) => log.error({ err }, 'could not reconcile onboarding'));
 await titler.resume().catch((err) => log.error({ err }, 'could not resume titles'));
 
 const telegram = createTelegramHandler({
@@ -115,7 +131,7 @@ const quizService = createQuizService({
 for (const q of await quizService.openQuizzes().catch((err) => (log.error({ err }, 'could not list open quizzes'), []))) waiter.watch(q);
 
 const query = createQueryRunner({ url: config.queryDatabaseUrl, log });
-const mcp = mcpRouter(config.mcpToken, { core, store, notebooks, query, log, conversationId: () => conversations.current() });
+const mcp = mcpRouter(config.mcpToken, { core, store, notebooks, onboarding, query, log, conversationId: () => conversations.current() });
 
 const internal = internalRouter(config.internalToken, { quizzes: quizService, log });
 

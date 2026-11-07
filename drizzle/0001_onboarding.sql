@@ -1,0 +1,1 @@
+ALTER TABLE "cornellius"."notebooks" ADD COLUMN "onboarding" jsonb;

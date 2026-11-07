@@ -7,13 +7,16 @@ import type { Core } from './core.ts';
 import type { Logger } from './log.ts';
 import { UserError, type Notebooks } from './notebooks.ts';
 import type { QueryRunner } from './query-sql.ts';
-import type { NoteRow, QuizItemRow, QuizRow, Store } from './store.ts';
+import type { OnboardingService } from './onboarding.ts';
+import type { NotebookRow, NoteRow, QuizItemRow, QuizRow, Store } from './store.ts';
 import { localIso, parseBound } from './time.ts';
 
 export type McpDeps = {
   core: Pick<Core, 'send' | 'react'>;
   store: Pick<Store, 'getNote' | 'listNotes' | 'searchNotes' | 'repliesTo' | 'notebookSlugs' | 'listQuizzes' | 'closeQuestion'>;
   notebooks: Pick<Notebooks, 'bySlug' | 'openChapter' | 'finishChapter' | 'syncChapters'>;
+  /** material_ready and onboarding_progress (decisions 58, 61) */
+  onboarding?: Pick<OnboardingService, 'materialReady' | 'progress'>;
   query: Pick<QueryRunner, 'run'>;
   /** The open conversation's id, if any (step 11), so the agent's replies join it */
   conversationId?: () => string | null;
@@ -63,6 +66,19 @@ function quizView(q: QuizRow & { items: QuizItemRow[] }, slugs: Map<number, stri
       verdict: i.verdict,
       feedback: i.feedback,
     })),
+  };
+}
+
+function onboardingView(nb: NotebookRow) {
+  const o = nb.onboarding;
+  return {
+    notebook: nb.slug,
+    stage: o?.stage ?? 'waiting_material',
+    material_ready_at: o?.material ? localIso(new Date(o.material.readyAt)) : null,
+    key_concepts: o?.material?.concepts ?? [],
+    chapters: nb.chapters.length,
+    last_question: o?.lastQuestion ?? null,
+    conversation_ids: o?.conversationIds ?? [],
   };
 }
 
@@ -133,20 +149,21 @@ export function buildMcpServer(deps: McpDeps) {
       title: 'List notes',
       description:
         'List notes (the user\'s concepts, actions, questions and notes, plus agent replies and bot messages), filtered by type, ' +
-        'notebook slug, chapter, question status and a date range. since/until take a date (YYYY-MM-DD, a day in ' +
+        'notebook slug, chapter, question status, conversation ids and a date range. since/until take a date (YYYY-MM-DD, a day in ' +
         'America/Montevideo; until is inclusive) or an ISO date-time. Newest first unless order is "asc". Up to 200 notes.',
       inputSchema: {
         type: z.enum(NOTE_TYPES).optional(),
         notebook: z.string().optional().describe('Notebook slug'),
         chapter: z.number().int().positive().optional(),
         status: z.enum(['open', 'closed']).optional().describe('Questions only'),
+        conversation_ids: z.array(z.uuid()).max(50).optional().describe('Only notes in these conversations (e.g. onboarding.conversation_ids)'),
         since: z.string().optional().describe('From this date or date-time (inclusive)'),
         until: z.string().optional().describe('Up to this date (inclusive) or date-time (exclusive)'),
         order: z.enum(['asc', 'desc']).optional(),
         limit: z.number().int().min(1).max(200).optional().describe('Default 50'),
       },
     },
-    tool('list_notes', async (a: { type?: NoteRow['type']; notebook?: string; chapter?: number; status?: 'open' | 'closed'; since?: string; until?: string; order?: 'asc' | 'desc'; limit?: number }) => {
+    tool('list_notes', async (a: { type?: NoteRow['type']; notebook?: string; chapter?: number; status?: 'open' | 'closed'; conversation_ids?: string[]; since?: string; until?: string; order?: 'asc' | 'desc'; limit?: number }) => {
       const bound = (v: string | undefined, end: boolean) => {
         if (!v) return undefined;
         try {
@@ -160,6 +177,7 @@ export function buildMcpServer(deps: McpDeps) {
         notebookId: await notebookId(a.notebook),
         chapter: a.chapter,
         status: a.status,
+        conversationIds: a.conversation_ids,
         since: bound(a.since, false),
         until: bound(a.until, true),
         order: a.order ?? 'desc',
@@ -260,6 +278,47 @@ export function buildMcpServer(deps: McpDeps) {
     tool('sync_notebook', async ({ notebook }: { notebook?: string }) => {
       const nb = await notebooks.syncChapters(notebook);
       return { notebook: nb.slug, active_chapter: nb.activeChapter, chapters: nb.chapters };
+    }),
+  );
+
+  server.registerTool(
+    'material_ready',
+    {
+      title: 'Mark the notebook material as processed',
+      description:
+        'After you prepared the material the user sent you (material/chapters/NN-<name>.md files and material/chapters.json): ' +
+        'syncs chapters.json like sync_notebook, checks that every chapter file exists and is not empty, and records the key ' +
+        'concepts for onboarding question 6. Only then can the user start onboarding with Yes or /onboarding in Telegram; ' +
+        'tell them so after this succeeds. Can be called again to replace the concepts. Defaults to the current notebook.',
+      inputSchema: {
+        notebook: z.string().optional().describe('Notebook slug; default the current one'),
+        key_concepts: z.array(z.string().min(1).max(200)).min(4).max(10).describe('4–10 key concepts from different parts of the material'),
+      },
+    },
+    tool('material_ready', async ({ notebook, key_concepts }: { notebook?: string; key_concepts: string[] }) => {
+      if (!deps.onboarding) throw new UserError('Onboarding is not available.');
+      return onboardingView(await deps.onboarding.materialReady(notebook, key_concepts));
+    }),
+  );
+
+  server.registerTool(
+    'onboarding_progress',
+    {
+      title: 'Record onboarding progress',
+      description:
+        'During onboarding: after asking a guiding question, record its number (1–9; every concept question is 6) so a pause ' +
+        'resumes from there; when the onboarding is finished, call it with done: true (no summary for the user to approve). ' +
+        'Give exactly one of question or done. Defaults to the current notebook.',
+      inputSchema: {
+        notebook: z.string().optional().describe('Notebook slug; default the current one'),
+        question: z.number().int().min(1).max(9).optional(),
+        done: z.boolean().optional(),
+      },
+    },
+    tool('onboarding_progress', async ({ notebook, question, done }: { notebook?: string; question?: number; done?: boolean }) => {
+      if (!deps.onboarding) throw new UserError('Onboarding is not available.');
+      if ((question === undefined) === !done) throw new UserError('Give exactly one of question or done: true.');
+      return onboardingView(await deps.onboarding.progress(notebook, done ? { done: true } : { question }));
     }),
   );
 

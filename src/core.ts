@@ -9,7 +9,7 @@ export const SAVE_FAILED_TEXT = "⚠️ I couldn't save that. Please send it aga
 export const HELP_TEXT = [
   'Notes: "- " concept, "!" action, "?" question, no prefix a plain note.',
   'Start a message with "@" (or "?@", "-@", "!@") to ask Cornellius.',
-  'Commands: /notebook, /chapter, /quiz, /questions, /close (as a reply to a question), /stop.',
+  'Commands: /notebook, /chapter, /quiz, /questions, /close (as a reply to a question), /stop, /onboarding (start or resume it).',
 ].join('\n');
 
 export type OutgoingType = 'agent_reply' | 'bot_message';

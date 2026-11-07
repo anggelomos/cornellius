@@ -10,6 +10,7 @@ import { createApp } from '../src/app.ts';
 import { createCore } from '../src/core.ts';
 import { mcpRouter } from '../src/mcp.ts';
 import { createNotebooks } from '../src/notebooks.ts';
+import { createOnboarding } from '../src/onboarding.ts';
 import { notebooks, notes, quizItems, quizzes } from '../src/schema.ts';
 import { createStore } from '../src/store.ts';
 import { fakeTelegram, memLog, testDb, tmpStudyDir } from './helpers.ts';
@@ -30,6 +31,8 @@ async function setup() {
     events: { chapterOpened: async (_n, c, first) => void opened.push(`open ${c.n} ${first}`), chapterDone: async (_n, c, done) => void opened.push(`done ${c.n} ${done}`) },
   });
   const core = createCore({ store, telegram: tg.api, chatId: 42, log });
+  const conversations = { openOnboarding: async () => '', onboardingEvent: async () => {}, onboardingNotebook: () => null };
+  const onboarding = createOnboarding({ notebooks: nbs, conversations, core, telegram: tg.api, chatId: 42, log });
   const queries: string[] = [];
   const query = {
     run: async (sql: string) => {
@@ -38,7 +41,7 @@ async function setup() {
       return { columns: ['n'], rows: [[3]], row_count: 1, cut_off: false, duration_ms: 1 };
     },
   };
-  const server = createApp({ mcp: mcpRouter(TOKEN, { core, store, notebooks: nbs, query, log, conversationId: () => '0b6c9a52-5b9d-4f0e-9b0e-3f2b8c1d2e3f' }) }).listen(0, '127.0.0.1');
+  const server = createApp({ mcp: mcpRouter(TOKEN, { core, store, notebooks: nbs, onboarding, query, log, conversationId: () => '0b6c9a52-5b9d-4f0e-9b0e-3f2b8c1d2e3f' }) }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
 
@@ -81,7 +84,7 @@ test('the tool list matches the design', async () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } } }));
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((t) => t.name).sort(), [
-      'close_question', 'get_note', 'list_notes', 'list_quizzes', 'query_sql', 'search_notes', 'send_message', 'send_reaction', 'set_chapter', 'sync_notebook',
+      'close_question', 'get_note', 'list_notes', 'list_quizzes', 'material_ready', 'onboarding_progress', 'query_sql', 'search_notes', 'send_message', 'send_reaction', 'set_chapter', 'sync_notebook',
     ]);
     await client.close();
   } finally {
@@ -210,6 +213,50 @@ test('sync_notebook, set_chapter and close_question use the same rules as the co
     assert.match((await s.call('close_question', { note_id: q!.id })).error, /already closed/);
     const [c] = await s.db.insert(notes).values({ type: 'concept', body: 'x' }).returning();
     assert.match((await s.call('close_question', { note_id: c!.id })).error, /isn't a question/);
+  } finally {
+    await s.close();
+  }
+});
+
+test('material_ready and onboarding_progress: the readiness contract and the point reached', async () => {
+  const s = await setup();
+  try {
+    const nb = await s.nbs.create('Book');
+    const concepts = ['logs', 'indexes', 'replication', 'consensus'];
+    assert.match((await s.call('material_ready', { key_concepts: concepts })).error, /chapters\.json yet/);
+    assert.match((await s.call('material_ready', { key_concepts: ['a', 'b'] })).error, /key_concepts/);
+    const dir = path.join(s.studyDir, 'notebooks', nb.slug);
+    fs.writeFileSync(path.join(dir, 'material', 'chapters.json'), JSON.stringify([{ n: 1, name: 'One', file: 'material/chapters/01-one.md' }]));
+    assert.match((await s.call('material_ready', { key_concepts: concepts })).error, /Chapter 1's file .* missing or empty/);
+    fs.writeFileSync(path.join(dir, 'material', 'chapters', '01-one.md'), '# One');
+    const ready = await s.call('material_ready', { notebook: 'book', key_concepts: concepts });
+    assert.deepEqual([ready.stage, ready.key_concepts, ready.chapters, ready.last_question], ['waiting_material', concepts, 1, null]);
+    assert.match(ready.material_ready_at, /^\d{4}-\d\d-\d\dT.*-03:00$/);
+
+    assert.match((await s.call('onboarding_progress', { question: 2 })).error, /hasn't started/);
+    await s.nbs.setOnboarding(nb.id, { stage: 'active' });
+    assert.match((await s.call('onboarding_progress', {})).error, /exactly one/);
+    assert.match((await s.call('onboarding_progress', { question: 10 })).error, /question/);
+    assert.equal((await s.call('onboarding_progress', { question: 6 })).last_question, 6);
+    assert.equal((await s.call('onboarding_progress', { done: true })).stage, 'done');
+  } finally {
+    await s.close();
+  }
+});
+
+test('list_notes filters by conversation ids', async () => {
+  const s = await setup();
+  try {
+    const a = '00000000-0000-4000-8000-000000000001';
+    const b = '00000000-0000-4000-8000-000000000002';
+    await s.db.insert(notes).values([
+      { type: 'note', body: 'in a', conversationId: a },
+      { type: 'note', body: 'in b', conversationId: b },
+      { type: 'note', body: 'in none' },
+    ]);
+    const got = await s.call('list_notes', { conversation_ids: [a, b], order: 'asc' });
+    assert.deepEqual(got.notes.map((n: { body: string }) => n.body), ['in a', 'in b']);
+    assert.match((await s.call('list_notes', { conversation_ids: ['nope'] })).error, /conversation_ids/);
   } finally {
     await s.close();
   }

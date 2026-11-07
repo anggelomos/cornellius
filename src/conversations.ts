@@ -3,18 +3,10 @@ import type { Logger } from './log.ts';
 import type { Notebooks } from './notebooks.ts';
 import type { Parsed } from './parse.ts';
 import type { NoteRow, NotebookRow, Store } from './store.ts';
-import type { WakeEvent, WakePayload, Waker } from './wake.ts';
+import type { OnboardingField, WakeEvent, WakePayload, Waker } from './wake.ts';
 
 export const IDLE_MS = 60 * 60_000;
 
-/** The first onboarding question, asked by the service right away so I know onboarding has started (decision 56) */
-export const onboardingFirstQuestion = (title: string) => `Why are you taking ${title}, and what do you want to get out of it?`;
-
-/** The onboarding opener: a two-sentence explanation, then the first question */
-export const onboardingIntro = (title: string) =>
-  `🧭 Quick onboarding for ${title}: Cornellius will ask you a few questions (why you're taking it, your goals, what you already know, ` +
-  `time per week) so it can tailor your notes and quizzes. Just reply here, no @ needed, or send /stop to skip it.\n\n` +
-  `First question: ${onboardingFirstQuestion(title)}`;
 /** The reply to /stop; also how a restart tells a stopped conversation from one still open */
 export const STOPPED_TEXT = '👋 Conversation ended.';
 
@@ -28,8 +20,20 @@ const defaultSchedule = (fn: () => void, ms: number): Timer => {
 
 const brief = (n: NoteRow) => ({ note_id: n.id, type: n.type, text: n.body });
 
+export type EndReason = 'stop' | 'idle' | 'new_conversation';
+
+/** What conversations need from onboarding (src/onboarding.ts), which is built after them */
+export type OnboardingHooks = {
+  /** The payload's onboarding field for that notebook */
+  info: (notebookId: number, phase: OnboardingField['phase']) => Promise<OnboardingField | undefined>;
+  /** Its onboarding conversation ended; it runs after conversation_ended is queued and the conversation is closed */
+  ended: (notebookId: number, reason: EndReason) => Promise<void>;
+  /** On restart: the notebook whose onboarding uses this conversation, if any */
+  notebookFor: (conversationId: string) => Promise<number | null>;
+};
+
 /**
- * Conversation mode (decisions 10, 26, 46). `@` opens a conversation; while it's open every message of mine is
+ * Conversation mode (decisions 10, 26, 46, 60). `@` opens a conversation; while it's open every message of mine is
  * saved by its prefix and forwarded with the conversation id. It ends on /stop or after 60 minutes without a
  * message from me, and the agent then gets conversation_ended. There's no conversations table: the id lives on
  * each note, and the open conversation is held in memory and recovered from the notes after a restart.
@@ -44,15 +48,17 @@ export function createConversations(opts: {
   now?: () => Date;
   schedule?: (fn: () => void, ms: number) => Timer;
   newId?: () => string;
+  onboarding?: OnboardingHooks;
 }) {
   const { store, notebooks, waker, log, idleMs = IDLE_MS, now = () => new Date(), schedule = defaultSchedule, newId = randomUUID } = opts;
-  let open: { id: string; timer: Timer } | null = null;
+  /** onboarding: the notebook id when this is an onboarding conversation */
+  let open: { id: string; timer: Timer; onboarding: number | null } | null = null;
   /** The last idle ending, which runs from a timer */
   let ending: Promise<void> = Promise.resolve();
 
-  function arm(id: string, ms: number) {
+  function arm(id: string, ms: number, onboarding = open?.id === id ? open.onboarding : null) {
     open?.timer.cancel();
-    open = { id, timer: schedule(() => void (ending = end('idle')), ms) };
+    open = { id, timer: schedule(() => void (ending = end('idle')), ms), onboarding };
   }
 
   /** The payload, about the current notebook unless another one is given */
@@ -70,14 +76,18 @@ export function createConversations(opts: {
     };
   }
 
-  async function end(reason: 'stop' | 'idle' | 'new_conversation') {
+  async function end(reason: EndReason) {
     if (!open) return;
-    const id = open.id;
+    const { id, onboarding } = open;
     open.timer.cancel();
     open = null;
     log.info({ conversationId: id, reason }, 'conversation ended');
     void waker.send(await payload('conversation_ended', { conversation_id: id, reason }));
+    if (onboarding !== null) await opts.onboarding?.ended(onboarding, reason).catch((err) => log.error({ err, notebookId: onboarding }, 'onboarding not paused'));
   }
+
+  const onboardingInfo = (notebookId: number, phase: OnboardingField['phase']) =>
+    opts.onboarding?.info(notebookId, phase).catch((err) => (log.error({ err, notebookId }, 'onboarding state not read'), undefined));
 
   return {
     /** The open conversation's id; outgoing messages carry it */
@@ -94,22 +104,32 @@ export function createConversations(opts: {
       if (!note.conversationId) return;
       if (open?.id !== note.conversationId) log.info({ conversationId: note.conversationId, noteId: note.id }, 'conversation opened');
       arm(note.conversationId, idleMs);
+      const onboarding = open!.onboarding !== null ? await onboardingInfo(open!.onboarding, 'answer') : undefined;
       const parent = note.replyTo ? await store.getNote(note.replyTo).catch(() => null) : null;
-      void waker.send(await payload('message', { conversation_id: note.conversationId, message: brief(note), replied_to: parent && brief(parent) }));
+      const extra = { conversation_id: note.conversationId, message: brief(note), replied_to: parent && brief(parent), ...(onboarding ? { onboarding } : {}) };
+      void waker.send(await payload('message', extra));
     },
 
+    /** The open conversation's onboarding notebook, if it's an onboarding conversation */
+    onboardingNotebook: () => open?.onboarding ?? null,
+
     /**
-     * /notebook new: the onboarding talk is a conversation, so my answers reach the agent. The service opens it with
-     * a short explanation and the first question right away; the agent gets that question in the onboarding event,
-     * waits for my answer and goes on from there (decision 56).
+     * Opens a new conversation for a notebook's onboarding (decision 60), ending the open one first (reason
+     * new_conversation). My replies join it without @; the caller sends the opening messages and then onboardingEvent.
      */
-    async startOnboarding(notebook: NotebookRow) {
+    async openOnboarding(notebookId: number) {
       if (open) await end('new_conversation');
       const id = newId();
-      arm(id, idleMs);
-      log.info({ conversationId: id, notebookId: notebook.id }, 'onboarding conversation opened');
-      await opts.say(onboardingIntro(notebook.title));
-      void waker.send(await payload('onboarding', { conversation_id: id, onboarding: { first_question: onboardingFirstQuestion(notebook.title) } }, notebook));
+      arm(id, idleMs, notebookId);
+      log.info({ conversationId: id, notebookId }, 'onboarding conversation opened');
+      return id;
+    },
+
+    /** Wakes the agent with the onboarding event in the open conversation */
+    async onboardingEvent(notebook: NotebookRow, phase: 'start' | 'resume', firstQuestion?: string) {
+      const info = await onboardingInfo(notebook.id, phase);
+      const onboarding = info && (firstQuestion ? { ...info, first_question: firstQuestion } : info);
+      void waker.send(await payload('onboarding', { conversation_id: open?.id ?? null, ...(onboarding ? { onboarding } : {}) }, notebook));
     },
 
     /**
@@ -134,7 +154,7 @@ export function createConversations(opts: {
       if (!latest || latest.stopped) return null;
       const left = idleMs - (now().getTime() - latest.lastActivity.getTime());
       if (left <= 0) return null;
-      arm(latest.conversationId, left);
+      arm(latest.conversationId, left, await opts.onboarding?.notebookFor(latest.conversationId).catch(() => null) ?? null);
       log.info({ conversationId: latest.conversationId, minutesLeft: Math.round(left / 60_000) }, 'conversation resumed');
       return latest.conversationId;
     },

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { asc, eq } from 'drizzle-orm';
 import { createCommands } from '../src/commands.ts';
-import { createConversations, onboardingFirstQuestion, onboardingIntro, STOPPED_TEXT } from '../src/conversations.ts';
+import { createConversations, STOPPED_TEXT } from '../src/conversations.ts';
 import { createCore } from '../src/core.ts';
 import { createNotebooks } from '../src/notebooks.ts';
 import { notebooks, notes } from '../src/schema.ts';
@@ -33,7 +33,7 @@ async function setup(opts: { receiver?: Awaited<ReturnType<typeof testReceiver>>
   });
   let n = 0;
   const conversations = createConversations({ store, notebooks: nbs, waker, say, log, now: clock.now, schedule: clock.schedule, newId: () => cid(++n) });
-  const commands = createCommands({ notebooks: nbs, store, say, log, onboarding: (nb) => conversations.startOnboarding(nb), stop: () => conversations.stop() });
+  const commands = createCommands({ notebooks: nbs, store, say, log, stop: () => conversations.stop() });
   const core = createCore({
     store,
     telegram: tg.api,
@@ -155,38 +155,6 @@ test('60 minutes without a message of mine ends it; each message restarts the cl
     assert.equal(s.conversations.current(), null);
     assert.deepEqual(r.got.at(-1)!.event, 'conversation_ended');
     assert.equal(r.got.at(-1)!.reason, 'idle');
-  } finally {
-    r.close();
-  }
-});
-
-test('/notebook new opens an onboarding conversation: the intro and first question right away, then the agent; my answers are forwarded', async () => {
-  const r = await testReceiver();
-  try {
-    const s = await setup({ receiver: r });
-    await s.send('@ hi');
-    await s.send('/notebook new Book');
-    await s.send('? who is this?');
-    await s.send('I want to learn databases');
-    await s.settle();
-    assert.deepEqual(r.got.map((p) => [p.event, p.conversation_id, p.notebook?.slug ?? null]), [
-      ['message', cid(1), null],
-      ['conversation_ended', cid(1), 'book'],
-      ['onboarding', cid(2), 'book'],
-      ['message', cid(2), 'book'],
-      ['message', cid(2), 'book'],
-    ]);
-    assert.deepEqual(r.got[2]!.onboarding, { first_question: onboardingFirstQuestion('Book') });
-
-    // What I see, in order: the confirmation, then the onboarding intro with its first question, inside the conversation
-    const texts = s.tg.calls.filter((c) => c.method === 'sendMessage').map((c) => c.args[1] as string);
-    const created = texts.findIndex((t) => t.startsWith('📓 Created Book'));
-    assert.equal(texts[created + 1], onboardingIntro('Book'));
-    assert.match(onboardingIntro('Book'), /^🧭 Quick onboarding for Book: .+\. Just reply here, no @ needed, or send \/stop to skip it\.\n\nFirst question: Why are you taking Book, and what do you want to get out of it\?$/s);
-    const rows = await s.rows();
-    const intro = rows.find((n) => n.body === onboardingIntro('Book'))!;
-    assert.deepEqual([intro.type, intro.conversationId], ['bot_message', cid(2)]);
-    assert.equal(rows.find((n) => n.body === 'who is this?')!.conversationId, cid(2)); // an answer, not a stray question
   } finally {
     r.close();
   }

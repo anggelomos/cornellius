@@ -13,6 +13,8 @@ export type NoteFilter = {
   notebookId?: number;
   chapter?: number;
   status?: 'open' | 'closed';
+  /** Notes in any of these conversations */
+  conversationIds?: string[];
   since?: Date;
   /** Exclusive */
   until?: Date;
@@ -75,6 +77,7 @@ export function createStore(db: Database) {
       if (f.notebookId !== undefined) where.push(eq(notes.notebookId, f.notebookId));
       if (f.chapter !== undefined) where.push(eq(notes.chapter, f.chapter));
       if (f.status) where.push(eq(notes.status, f.status));
+      if (f.conversationIds?.length) where.push(inArray(notes.conversationId, f.conversationIds));
       if (f.since) where.push(gte(notes.createdAt, f.since));
       if (f.until) where.push(lt(notes.createdAt, f.until));
       return db

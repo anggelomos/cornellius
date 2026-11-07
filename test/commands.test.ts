@@ -25,7 +25,7 @@ async function setup() {
   const onboarded: number[] = [];
   const nbs = createNotebooks({ db, studyDir, log });
   let core: ReturnType<typeof createCore>;
-  const commands = createCommands({ notebooks: nbs, store, say: (t, r) => core.say(t, r), log, onboarding: async (nb) => void onboarded.push(nb.id) });
+  const commands = createCommands({ notebooks: nbs, store, say: (t, r) => core.say(t, r), log, notebookCreated: async (nb) => void onboarded.push(nb.id) });
   core = createCore({ store, telegram: tg.api, chatId: 42, log, onCommand: commands.handle });
   /** Sends a message and returns the bot's replies to it */
   const send = async (text: string, replyTo: number | null = null) => {
@@ -39,7 +39,7 @@ async function setup() {
   return { db, studyDir, send, onboarded, setChapters };
 }
 
-test('/notebook new creates the notebook and its folder, makes it current, and starts onboarding', async () => {
+test('/notebook new creates the notebook and its folder, makes it current, and asks for the material', async () => {
   const s = await setup();
   const { replies } = await s.send('/notebook new Designing Data-Intensive Applications');
   assert.match(replies[0]!, /^📓 Created Designing Data-Intensive Applications \(designing-data-intensive-applications\)\. It's now the current notebook/);

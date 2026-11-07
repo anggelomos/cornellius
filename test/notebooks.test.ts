@@ -75,7 +75,7 @@ test('create: row is current, slug unique, folder skeleton written and never ove
   const dir = path.join(s.studyDir, 'notebooks', a.slug);
   assert.deepEqual(fs.readdirSync(dir).sort(), ['AGENTS.md', 'glossary.md', 'material', 'progress.md']);
   assert.ok(fs.statSync(path.join(dir, 'material', 'chapters')).isDirectory());
-  assert.match(fs.readFileSync(path.join(dir, 'progress.md'), 'utf8'), /^# Designing Data-Intensive Applications\n## Why I'm taking it/);
+  assert.match(fs.readFileSync(path.join(dir, 'progress.md'), 'utf8'), /^# Designing Data-Intensive Applications\n## Goals and starting point/);
   assert.match(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), /notebook `designing-data-intensive-applications`/);
 
   fs.writeFileSync(path.join(dir, 'progress.md'), 'mine');

@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
 import type { Database } from './db.ts';
 import type { Logger } from './log.ts';
-import { notebooks, type Chapter } from './schema.ts';
+import { notebooks, type Chapter, type Onboarding } from './schema.ts';
 import type { NotebookRow } from './store.ts';
 
 /** A problem to tell me (or the agent) in plain words, e.g. "There's no chapter 9" */
@@ -38,21 +38,28 @@ export function uniqueSlug(base: string, taken: Set<string>) {
   for (let i = 2; ; i++) if (free(`${base}-${i}`)) return `${base}-${i}`;
 }
 
-/** The files /notebook new creates (decisions 13–15); the agent fills them in during onboarding */
+/** A new notebook's onboarding: waiting for Cornellius to process the material (decision 57) */
+export const NEW_ONBOARDING: Onboarding = { stage: 'waiting_material', material: null, lastQuestion: null, conversationIds: [], startedAt: null, doneAt: null };
+
+/** How many key concepts material_ready takes: Q6 explores four or five of them (decision 59) */
+export const MIN_CONCEPTS = 4;
+export const MAX_CONCEPTS = 10;
+
+/** The files /notebook new creates (decisions 13–15, 62); the agent fills them in from onboarding on */
 export function skeletonFiles(title: string, slug: string): Record<string, string> {
   return {
     'AGENTS.md': `# ${title}
 
 Index for the Cornellius agent: where things are for this notebook. Read \`progress.md\` first.
 
-- \`progress.md\`: why I'm taking it, the overall picture, each chapter's knows / gaps / reinforce, recurring gaps, and a dated log. You keep it up to date; chapter status in the database is the source of truth and \`progress.md\` mirrors it.
+- \`progress.md\`: goals and starting point, the overall picture, each chapter's knows / gaps / reinforce, recurring gaps, and a dated log. You keep it up to date; chapter status in the database is the source of truth and \`progress.md\` mirrors it.
 - \`glossary.md\`: terms from this notebook.
+- Onboarding: my answers are notes in the database (the onboarding conversations); never copy them here. \`progress.md\` "Goals and starting point" holds your interpretation for teaching: what you observed (with the note ids that support it) kept apart from tentative hypotheses, and no fixed labels about my ability. General observations about how I learn go in \`~/study/AGENTS.md\`.
 - \`material/\`: the source (e.g. the PDF), the chapter texts in \`material/chapters/NN-<name>.md\`, and \`material/chapters.json\` (sync it with the \`sync_notebook\` tool).
 - My notes, questions and quizzes are in the database: use the Cornellius MCP tools (\`list_notes\`, \`search_notes\`, \`get_note\`, \`list_quizzes\`, \`query_sql\`) with notebook \`${slug}\`.
 `,
     'progress.md': `# ${title}
-## Why I'm taking it
--
+## Goals and starting point
 ## Overall picture
 ## Chapters
 ## Recurring gaps
@@ -162,7 +169,7 @@ export function createNotebooks(opts: { db: Database; studyDir: string; log: Log
       const slug = uniqueSlug(slugify(clean), taken);
       const nb = await db.transaction(async (tx) => {
         await tx.update(notebooks).set({ current: false }).where(eq(notebooks.current, true));
-        return (await tx.insert(notebooks).values({ slug, title: clean, current: true }).returning())[0]!;
+        return (await tx.insert(notebooks).values({ slug, title: clean, current: true, onboarding: NEW_ONBOARDING }).returning())[0]!;
       });
       const dir = await writeSkeleton(clean, slug);
       log.info({ notebookId: nb.id, slug, dir }, 'notebook created');
@@ -220,6 +227,31 @@ export function createNotebooks(opts: { db: Database; studyDir: string; log: Log
       if (!nb) return;
       const chapters = nb.chapters.map((c) => (c.n === n ? { ...c, preOfferedAt: now().toISOString() } : c));
       await saveChapters(nb.id, { chapters });
+    },
+
+    /** Merges a change into a notebook's onboarding state (a missing state starts as NEW_ONBOARDING) */
+    async setOnboarding(id: number, patch: Partial<Onboarding>) {
+      const base = JSON.stringify(NEW_ONBOARDING);
+      const [row] = await db
+        .update(notebooks)
+        .set({ onboarding: sql`coalesce(${notebooks.onboarding}, ${base}::jsonb) || ${JSON.stringify(patch)}::jsonb` })
+        .where(eq(notebooks.id, id))
+        .returning();
+      return row ?? null;
+    },
+
+    /**
+     * Why a notebook's material isn't ready for onboarding, or null when it is (decision 58): the agent recorded it
+     * with material_ready, the chapters are synced, and every chapter file exists and isn't empty
+     */
+    async materialProblem(nb: NotebookRow) {
+      if (!nb.onboarding?.material) return 'Cornellius hasn\'t marked the material as processed yet.';
+      if (!nb.chapters.length) return 'There are no chapters synced yet.';
+      for (const c of nb.chapters) {
+        const size = await fs.stat(path.join(folder(nb.slug), c.file)).then((st) => (st.isFile() ? st.size : 0), () => 0);
+        if (!size) return `Chapter ${c.n}'s file (${c.file}) is missing or empty.`;
+      }
+      return null;
     },
 
     /** sync_notebook: reads material/chapters.json from the notebook folder and merges it into the DB */

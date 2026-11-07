@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { runMigrations, type Database } from '../src/db.ts';
@@ -24,7 +25,7 @@ test('migrations apply on top of the empty schema the bootstrap creates, and twi
   const tables = await client.query<{ tablename: string }>("SELECT tablename FROM pg_tables WHERE schemaname = 'cornellius' ORDER BY 1");
   assert.deepEqual(tables.rows.map((r) => r.tablename), ['__drizzle_migrations', 'notebooks', 'notes', 'quiz_items', 'quizzes']);
   const applied = await client.query<{ n: number }>('SELECT count(*)::int AS n FROM cornellius.__drizzle_migrations');
-  assert.equal(applied.rows[0]!.n, 1);
+  assert.equal(applied.rows[0]!.n, fs.readdirSync('drizzle').filter((f) => f.endsWith('.sql')).length);
   const elsewhere = await client.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname = 'public'");
   assert.equal(elsewhere.rows[0]!.n, 0);
   await client.close();
