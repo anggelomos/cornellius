@@ -85,6 +85,7 @@ const core = createCore({
   log,
   conversationIdFor: (parsed) => conversations.idFor(parsed),
   currentConversationId: () => conversations.current(),
+  conversationNotebook: (id) => conversations.notebookOf(id),
   afterSave: async (note) => {
     titler.queue(note);
     await conversations.noteSaved(note);

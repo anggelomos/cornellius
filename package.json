@@ -13,7 +13,8 @@
     "db:generate": "drizzle-kit generate",
     "db:verify": "node --env-file=.env scripts/verify-db.ts",
     "telegram:webhook": "node --env-file=.env scripts/set-webhook.ts",
-    "db:verify-query-sql": "node --env-file=.env scripts/verify-query-sql.ts"
+    "db:verify-query-sql": "node --env-file=.env scripts/verify-query-sql.ts",
+    "study:upgrade": "node --env-file=.env scripts/upgrade-study-files.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

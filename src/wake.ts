@@ -28,9 +28,11 @@ export type OnboardingField = {
   /** start: the service just sent the intro and Q1; resume: /onboarding after a pause; answer: a message of mine */
   phase: 'start' | 'resume' | 'answer';
   stage: 'waiting_material' | 'active' | 'paused' | 'done';
-  /** The guiding question (1–9) asked last, as recorded with onboarding_progress */
+  /** 8: the guiding questions are numbered 1–8, the concept questions are all 5 (decision 66) */
+  question_count: number;
+  /** The guiding question (1–8) asked last, as recorded with onboarding_progress */
   last_question: number | null;
-  /** From material_ready, for Q6 */
+  /** From material_ready, for question 5 (the concepts) */
   key_concepts: string[];
   /** Every conversation of this onboarding, oldest first: my earlier answers are the notes in them */
   conversation_ids: string[];

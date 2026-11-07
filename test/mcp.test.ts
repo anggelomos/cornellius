@@ -222,11 +222,13 @@ test('material_ready and onboarding_progress: the readiness contract and the poi
   const s = await setup();
   try {
     const nb = await s.nbs.create('Book');
-    const concepts = ['logs', 'indexes', 'replication', 'consensus'];
+    const concepts = ['logs', 'indexes', 'replication', 'consensus', 'streams'];
     assert.match((await s.call('material_ready', { key_concepts: concepts })).error, /chapters\.json yet/);
     assert.match((await s.call('material_ready', { key_concepts: ['a', 'b'] })).error, /key_concepts/);
     const dir = path.join(s.studyDir, 'notebooks', nb.slug);
-    fs.writeFileSync(path.join(dir, 'material', 'chapters.json'), JSON.stringify([{ n: 1, name: 'One', file: 'material/chapters/01-one.md' }]));
+    fs.writeFileSync(path.join(dir, 'material', 'chapters.json'), JSON.stringify([{ n: 1, name: 'One', file: 'chapters/01-one.md' }]));
+    assert.match((await s.call('material_ready', { key_concepts: concepts })).error, /needs a summary for every chapter/);
+    fs.writeFileSync(path.join(dir, 'material', 'chapters.json'), JSON.stringify([{ n: 1, name: 'One', file: 'chapters/01-one.md', summary: 'Logs, append-only storage and why it matters.' }]));
     assert.match((await s.call('material_ready', { key_concepts: concepts })).error, /Chapter 1's file .* missing or empty/);
     fs.writeFileSync(path.join(dir, 'material', 'chapters', '01-one.md'), '# One');
     const ready = await s.call('material_ready', { notebook: 'book', key_concepts: concepts });
@@ -236,8 +238,11 @@ test('material_ready and onboarding_progress: the readiness contract and the poi
     assert.match((await s.call('onboarding_progress', { question: 2 })).error, /hasn't started/);
     await s.nbs.setOnboarding(nb.id, { stage: 'active' });
     assert.match((await s.call('onboarding_progress', {})).error, /exactly one/);
-    assert.match((await s.call('onboarding_progress', { question: 10 })).error, /question/);
-    assert.equal((await s.call('onboarding_progress', { question: 6 })).last_question, 6);
+    assert.match((await s.call('onboarding_progress', { question: 9 })).error, /question/);
+    assert.equal((await s.call('onboarding_progress', { question: 8 })).last_question, 8);
+    assert.equal((await s.call('onboarding_progress', { question: 5 })).last_question, 5);
+    const synced = await s.call('sync_notebook', { notebook: 'book' });
+    assert.equal(synced.chapters[0].summary, 'Logs, append-only storage and why it matters.');
     assert.equal((await s.call('onboarding_progress', { done: true })).stage, 'done');
   } finally {
     await s.close();

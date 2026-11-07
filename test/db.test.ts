@@ -83,3 +83,25 @@ test('quizzes and items: score between 0 and 1, positions unique per quiz, items
   await client.exec(`DELETE FROM cornellius.quizzes WHERE id = ${quiz!.id}`);
   assert.equal((await db.select().from(quizItems)).length, 0);
 });
+
+test('migration 0002 maps nine-question onboarding states onto the eight, once, and leaves everything else alone', async () => {
+  const { client, db } = await testDb();
+  const legacy = (lastQuestion: number | null, stage = 'paused') => ({ stage, material: { readyAt: 'r', concepts: ['a'] }, lastQuestion, conversationIds: ['c'], startedAt: 's', doneAt: null });
+  await db.insert(notebooks).values([
+    { slug: 'q3', title: 'Q3', onboarding: legacy(3) as never },
+    { slug: 'q9', title: 'Q9', onboarding: legacy(9, 'active') as never },
+    { slug: 'none', title: 'None', onboarding: legacy(null, 'waiting_material') as never },
+    { slug: 'new', title: 'New', onboarding: { ...legacy(3), questionSet: 2 } as never },
+    { slug: 'old', title: 'Old' },
+  ]);
+  const migration = fs.readFileSync('drizzle/0002_onboarding_eight_questions.sql', 'utf8');
+  await client.exec(migration);
+  await client.exec(migration);
+  const rows = await client.query<{ slug: string; onboarding: Record<string, unknown> | null }>('SELECT slug, onboarding FROM cornellius.notebooks ORDER BY id');
+  const by = Object.fromEntries(rows.rows.map((r) => [r.slug, r.onboarding]));
+  assert.deepEqual(by.q3, { ...legacy(2), questionSet: 2, legacyLastQuestion: 3 });
+  assert.deepEqual(by.q9, { ...legacy(8, 'active'), questionSet: 2, legacyLastQuestion: 9 });
+  assert.deepEqual(by.none, { ...legacy(null, 'waiting_material'), questionSet: 2, legacyLastQuestion: null });
+  assert.deepEqual(by.new, { ...legacy(3), questionSet: 2 });
+  assert.equal(by.old, null);
+});

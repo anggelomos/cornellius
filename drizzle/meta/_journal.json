@@ -15,6 +15,13 @@
       "when": 1794067353856,
       "tag": "0001_onboarding",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794087019559,
+      "tag": "0002_onboarding_eight_questions",
+      "breakpoints": true
     }
   ]
 }

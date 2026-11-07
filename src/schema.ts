@@ -29,8 +29,10 @@ export const verdict = cornellius.enum('verdict', ['correct', 'partial', 'wrong'
 export type Chapter = {
   n: number;
   name: string;
-  /** Relative to the notebook folder, e.g. material/chapters/01-intro.md */
+  /** Relative to material/ (chapters/01-intro.md); older entries are relative to the notebook folder (material/chapters/01-intro.md) */
   file: string;
+  /** Main topics and ideas, at most 500 characters with spaces (decision 65); missing for chapters synced before it */
+  summary?: string;
   status: 'todo' | 'active' | 'done';
   /** When the pre-quiz offer was sent, so it's only offered once (ISO 8601) */
   preOfferedAt: string | null;
@@ -38,7 +40,7 @@ export type Chapter = {
 };
 
 /**
- * notebooks.onboarding (decisions 57–62). Null on notebooks from before it, which count as waiting for material.
+ * notebooks.onboarding (decisions 57–62, 66). Null on notebooks from before it, which count as waiting for material.
  * - waiting_material: created; Cornellius processes the material in its own Grok chat, then I tap Yes
  * - active: the onboarding conversation is open; paused: it ended (/stop, idle, restart) before the agent finished
  * - done: the agent called onboarding_progress with done
@@ -47,12 +49,18 @@ export type Onboarding = {
   stage: 'waiting_material' | 'active' | 'paused' | 'done';
   /** Recorded by the agent's material_ready call once the chapters are synced and their files exist */
   material: { readyAt: string; concepts: string[] } | null;
-  /** The guiding question (1–9) the agent asked last, from onboarding_progress */
+  /** The guiding question (1–8) the agent asked last, from onboarding_progress */
   lastQuestion: number | null;
   /** Every conversation the onboarding talk used, oldest first; my answers are the notes in them */
   conversationIds: string[];
   startedAt: string | null;
   doneAt: string | null;
+  /**
+   * 2: the eight guiding questions (decision 66). States from a421dff (nine questions, depth as Q3) have none; migration
+   * 0002 maps their lastQuestion onto the eight and keeps the original as legacyLastQuestion
+   */
+  questionSet?: 2;
+  legacyLastQuestion?: number | null;
 };
 
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();

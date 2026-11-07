@@ -1,7 +1,7 @@
 import type { Conversations, EndReason } from './conversations.ts';
 import type { Core } from './core.ts';
 import type { Logger } from './log.ts';
-import { MAX_CONCEPTS, MIN_CONCEPTS, NEW_ONBOARDING, UserError, type Notebooks } from './notebooks.ts';
+import { MAX_CONCEPTS, MAX_SUMMARY, MIN_CONCEPTS, NEW_ONBOARDING, UserError, type Notebooks } from './notebooks.ts';
 import type { Onboarding } from './schema.ts';
 import type { NotebookRow } from './store.ts';
 import type { TelegramApi } from './telegram.ts';
@@ -10,11 +10,24 @@ import type { OnboardingField } from './wake.ts';
 
 type CallbackUpdate = Extract<Update, { kind: 'callback_query' }>;
 
-/** How many guiding questions the agent works through (decision 59) */
-export const QUESTION_COUNT = 9;
+/** How many guiding questions the agent works through (decision 66: eight; depth is inferred from Q1) */
+export const QUESTION_COUNT = 8;
 
-/** Q1, sent by the service in one message as onboarding starts; the agent asks Q2–Q9 (decision 59) */
+/** Q1, sent by the service in one message as onboarding starts; the agent asks Q2–Q8 (decisions 59, 66) */
 export const FIRST_QUESTION = '¿Qué te motiva a estudiar esto? ¿Qué quieres poder hacer al terminar este contenido?';
+
+/**
+ * a421dff numbered nine questions, with depth as Q3; the eight drop it (decision 66). The last question asked under
+ * the old numbering, as the new one: Q3 (depth) maps to 2, so the next question asked is the new Q3 (parts).
+ */
+export const LEGACY_QUESTION_MAP: Record<number, number> = { 1: 1, 2: 2, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8 };
+
+/** A stored state in the current numbering; migration 0002 does the same in the database */
+export function currentNumbering(o: Onboarding): Onboarding {
+  if (o.questionSet === 2) return o;
+  const last = o.lastQuestion;
+  return { ...o, questionSet: 2, lastQuestion: last === null ? null : (LEGACY_QUESTION_MAP[last] ?? null), legacyLastQuestion: last };
+}
 
 /** Button data: m:<notebook id>:<yes|no> */
 export const materialData = (notebookId: number, answer: 'yes' | 'no') => `m:${notebookId}:${answer}`;
@@ -50,7 +63,7 @@ export const resumeText = (title: string, o: Onboarding) =>
 export const pausedText = (title: string, o: Onboarding) => `⏸️ Onboarding de ${title} en pausa${reached(o)}. Lo retomas con /onboarding.`;
 
 /**
- * Onboarding (decisions 57–62). /notebook new asks for the material first: I send it to Cornellius in its own Grok
+ * Onboarding (decisions 57–62, 66). /notebook new asks for the material first: I send it to Cornellius in its own Grok
  * chat, the agent prepares the chapters and records them with material_ready, and only when I tap Yes (or send
  * /onboarding) and the material checks out does the onboarding conversation open: the service sends an intro and
  * Q1, the agent asks the rest. /stop, the idle timeout or a restart pause it with the point reached; /onboarding
@@ -66,13 +79,19 @@ export function createOnboarding(deps: {
   now?: () => Date;
 }) {
   const { notebooks, conversations, core, telegram, chatId, log, now = () => new Date() } = deps;
-  const state = (nb: NotebookRow): Onboarding => nb.onboarding ?? NEW_ONBOARDING;
+  const state = (nb: NotebookRow): Onboarding => (nb.onboarding ? currentNumbering(nb.onboarding) : NEW_ONBOARDING);
+  /** Saves a change; a state still in the old numbering is saved in the new one with it, so it's never mapped twice */
+  const save = (nb: NotebookRow, patch: Partial<Onboarding>) => {
+    const legacy = nb.onboarding && nb.onboarding.questionSet !== 2 ? currentNumbering(nb.onboarding) : null;
+    const full = legacy ? { questionSet: legacy.questionSet, lastQuestion: legacy.lastQuestion, legacyLastQuestion: legacy.legacyLastQuestion, ...patch } : patch;
+    return notebooks.setOnboarding(nb.id, full);
+  };
 
   /** Opens the onboarding conversation, records it, sends the opening messages and wakes the agent */
   async function open(nb: NotebookRow, phase: 'start' | 'resume') {
     const before = state(nb);
     const id = await conversations.openOnboarding(nb.id);
-    const updated = (await notebooks.setOnboarding(nb.id, {
+    const updated = (await save(nb, {
       stage: 'active',
       conversationIds: [...before.conversationIds, id],
       startedAt: before.startedAt ?? now().toISOString(),
@@ -110,10 +129,14 @@ export function createOnboarding(deps: {
     const clean = [...new Set(concepts.map((c) => c.trim()).filter(Boolean))];
     if (clean.length < MIN_CONCEPTS || clean.length > MAX_CONCEPTS) throw new UserError(`Give ${MIN_CONCEPTS}–${MAX_CONCEPTS} distinct key concepts from different parts of the material.`);
     const synced = await notebooks.syncChapters(slug);
+    const unsummarised = synced.chapters.filter((c) => !c.summary).map((c) => c.n);
+    if (unsummarised.length) {
+      throw new UserError(`chapters.json needs a summary for every chapter (main topics and ideas, at most ${MAX_SUMMARY} characters with spaces); missing for ${unsummarised.join(', ')}.`);
+    }
     const material = { readyAt: now().toISOString(), concepts: clean };
     const problem = await notebooks.materialProblem({ ...synced, onboarding: { ...state(synced), material } });
     if (problem) throw new UserError(problem);
-    const updated = (await notebooks.setOnboarding(synced.id, { material }))!;
+    const updated = (await save(synced, { material }))!;
     log.info({ notebookId: synced.id, chapters: synced.chapters.length, concepts: clean.length }, 'onboarding material ready');
     return updated;
   }
@@ -178,7 +201,7 @@ export function createOnboarding(deps: {
       const o = state(nb);
       if (o.stage === 'waiting_material') throw new UserError(`The onboarding of ${nb.title} hasn't started.`);
       if (o.stage === 'done') throw new UserError(`The onboarding of ${nb.title} is already done.`);
-      const updated = (await notebooks.setOnboarding(nb.id, p.done ? { stage: 'done', doneAt: now().toISOString() } : { lastQuestion: p.question! }))!;
+      const updated = (await save(nb, p.done ? { stage: 'done', doneAt: now().toISOString() } : { lastQuestion: p.question! }))!;
       log.info({ notebookId: nb.id, ...p }, 'onboarding progress');
       return updated;
     },
@@ -189,13 +212,13 @@ export function createOnboarding(deps: {
         const nb = await notebooks.byId(notebookId);
         if (!nb) return undefined;
         const o = state(nb);
-        return { phase, stage: o.stage, last_question: o.lastQuestion, key_concepts: o.material?.concepts ?? [], conversation_ids: o.conversationIds };
+        return { phase, stage: o.stage, question_count: QUESTION_COUNT, last_question: o.lastQuestion, key_concepts: o.material?.concepts ?? [], conversation_ids: o.conversationIds };
       },
 
       async ended(notebookId: number, reason: EndReason) {
         const nb = await notebooks.byId(notebookId);
         if (!nb || state(nb).stage !== 'active') return;
-        const updated = (await notebooks.setOnboarding(nb.id, { stage: 'paused' }))!;
+        const updated = (await save(nb, { stage: 'paused' }))!;
         log.info({ notebookId, reason, lastQuestion: state(updated).lastQuestion }, 'onboarding paused');
         // A new conversation replacing it says nothing; /stop and the idle timeout tell me how to come back
         if (reason !== 'new_conversation') await core.say(pausedText(nb.title, state(updated)));
@@ -212,7 +235,7 @@ export function createOnboarding(deps: {
       for (const nb of await notebooks.list()) {
         const o = nb.onboarding;
         if (o?.stage === 'active' && o.conversationIds.at(-1) !== openConversationId) {
-          await notebooks.setOnboarding(nb.id, { stage: 'paused' });
+          await save(nb, { stage: 'paused' });
           log.info({ notebookId: nb.id }, 'onboarding paused (its conversation ended while down)');
         }
       }

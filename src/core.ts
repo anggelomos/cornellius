@@ -1,6 +1,6 @@
 import type { Logger } from './log.ts';
 import { parseMessage, type Command, type Parsed } from './parse.ts';
-import type { NoteRow, Store } from './store.ts';
+import type { NotebookRow, NoteRow, Store } from './store.ts';
 import type { InlineButton, TelegramApi } from './telegram.ts';
 import type { Update } from './telegram-in.ts';
 
@@ -40,6 +40,11 @@ export type CoreDeps = {
   conversationIdFor?: (parsed: NoteParsed) => string | null;
   /** The open conversation's id, which outgoing messages carry */
   currentConversationId?: () => string | null;
+  /**
+   * The notebook a note in this conversation belongs to when it isn't the current one: an onboarding conversation
+   * keeps its notebook even if I switch or create another meanwhile (decision 67). Null: the current notebook
+   */
+  conversationNotebook?: (conversationId: string | null) => Promise<NotebookRow | null>;
   /** Handles a command; until the commands step it only answers that it isn't there yet */
   onCommand?: (command: Command, args: string, update: Extract<Update, { kind: 'message' }>) => Promise<void>;
 };
@@ -96,7 +101,8 @@ export function createCore(deps: CoreDeps) {
 
     let note: NoteRow | null;
     try {
-      const notebook = await store.currentNotebook();
+      const conversationId = deps.conversationIdFor?.(parsed) ?? null;
+      const notebook = (await deps.conversationNotebook?.(conversationId)) ?? (await store.currentNotebook());
       const replyTo = u.replyToMessageId ? await store.noteByTelegramId(u.replyToMessageId) : null;
       note = await store.insertNote({
         type: parsed.type,
@@ -106,7 +112,7 @@ export function createCore(deps: CoreDeps) {
         telegramMessageId: u.messageId,
         replyTo: replyTo?.id ?? null,
         status: parsed.type === 'question' ? 'open' : null,
-        conversationId: deps.conversationIdFor?.(parsed) ?? null,
+        conversationId,
         createdAt: u.date,
       });
     } catch (err) {

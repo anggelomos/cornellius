@@ -16,9 +16,11 @@ import {
   NOT_YET_CHOICE,
   parseMaterialData,
   YES_CHOICE,
+  currentNumbering,
 } from '../src/onboarding.ts';
 import { notebooks, notes } from '../src/schema.ts';
 import { createStore } from '../src/store.ts';
+import { GLOBAL_AGENTS, notebookAgents, progressFile, STUDENT_PROFILE } from '../src/study-files.ts';
 import type { InlineButton } from '../src/telegram.ts';
 import { createWaker } from '../src/wake.ts';
 import { fakeTelegram, manualClock, memLog, testDb, testReceiver, tmpStudyDir } from './helpers.ts';
@@ -65,6 +67,7 @@ async function setup(opts: { receiver: Awaited<ReturnType<typeof testReceiver>>;
     log,
     conversationIdFor: (p) => conversations.idFor(p),
     currentConversationId: () => conversations.current(),
+    conversationNotebook: (id) => conversations.notebookOf(id),
     afterSave: (note) => conversations.noteSaved(note),
     onCommand: commands.handle,
     onCallback: (u) => onboarding.handleCallback(u),
@@ -100,8 +103,8 @@ async function setup(opts: { receiver: Awaited<ReturnType<typeof testReceiver>>;
   /** Writes chapter files and chapters.json, as the agent does */
   const writeMaterial = (slug: string, chapters = 3) => {
     const dir = path.join(studyDir, 'notebooks', slug, 'material');
-    const list = Array.from({ length: chapters }, (_, i) => ({ n: i + 1, name: `Part ${i + 1}`, file: `material/chapters/0${i + 1}-part.md` }));
-    for (const c of list) fs.writeFileSync(path.join(studyDir, 'notebooks', slug, c.file), `# ${c.name}\ntext\n`);
+    const list = Array.from({ length: chapters }, (_, i) => ({ n: i + 1, name: `Part ${i + 1}`, file: `chapters/0${i + 1}-part.md`, summary: `Main ideas of part ${i + 1}.` }));
+    for (const c of list) fs.writeFileSync(path.join(dir, c.file), `# ${c.name}\ntext\n`);
     fs.writeFileSync(path.join(dir, 'chapters.json'), JSON.stringify(list));
   };
   const settle = async () => {
@@ -130,12 +133,15 @@ test('/notebook new: the skeleton, then a material request with Yes and No; noth
     assert.match(replies[1]!, /own Grok chat, not here, and say it's for the notebook "book"\..*\n\nIs the material ready\?$/s);
     const nb = (await s.nbs.bySlug('book'))!;
     assert.deepEqual(s.request().buttons.map((b) => [b.text, b.callbackData]), [['Yes', `m:${nb.id}:yes`], ['No', `m:${nb.id}:no`]]);
-    assert.deepEqual(await s.state(), { stage: 'waiting_material', material: null, lastQuestion: null, conversationIds: [], startedAt: null, doneAt: null });
+    assert.deepEqual(await s.state(), { stage: 'waiting_material', material: null, lastQuestion: null, conversationIds: [], startedAt: null, doneAt: null, questionSet: 2 });
 
     const progress = fs.readFileSync(path.join(s.studyDir, 'notebooks', 'book', 'progress.md'), 'utf8');
-    assert.match(progress, /^## Goals and starting point$/m);
-    assert.doesNotMatch(progress, /Why I'm taking it/);
-    assert.match(fs.readFileSync(path.join(s.studyDir, 'notebooks', 'book', 'AGENTS.md'), 'utf8'), /never copy them here.*observed \(with the note ids.*hypotheses.*~\/study\/AGENTS\.md/s);
+    assert.equal(progress, progressFile('Book'));
+    assert.match(progress, /^## Why I'm taking it {8}\(instructor POV/m);
+    assert.doesNotMatch(progress, /Goals and starting point/);
+    assert.equal(fs.readFileSync(path.join(s.studyDir, 'notebooks', 'book', 'AGENTS.md'), 'utf8'), notebookAgents('Book', 'book'));
+    assert.equal(fs.readFileSync(path.join(s.studyDir, 'AGENTS.md'), 'utf8'), GLOBAL_AGENTS);
+    assert.equal(fs.readFileSync(path.join(s.studyDir, 'student-profile.md'), 'utf8'), STUDENT_PROFILE);
 
     await s.send('I want to learn databases');
     await s.settle();
@@ -168,7 +174,7 @@ test('No leaves it pending without buttons; Yes before the material is processed
     s.writeMaterial('book');
     await s.onboarding.materialReady('book', CONCEPTS);
     fs.rmSync(path.join(s.studyDir, 'notebooks', 'book', 'material', 'chapters', '02-part.md'));
-    assert.match((await s.tap('Yes')).replies[0]!, /isn't ready yet: Chapter 2's file \(material\/chapters\/02-part\.md\) is missing or empty\./);
+    assert.match((await s.tap('Yes')).replies[0]!, /isn't ready yet: Chapter 2's file \(chapters\/02-part\.md\) is missing or empty\./);
 
     await s.settle();
     assert.equal(r.got.length, 0);
@@ -179,7 +185,7 @@ test('No leaves it pending without buttons; Yes before the material is processed
   }
 });
 
-test('material_ready syncs the chapters and refuses until they and their files are there, with 4–10 concepts', async () => {
+test('material_ready syncs the chapters and refuses until they and their files are there, with 5–10 concepts and a summary per chapter', async () => {
   const r = await testReceiver();
   try {
     const s = await setup({ receiver: r });
@@ -187,9 +193,13 @@ test('material_ready syncs the chapters and refuses until they and their files a
     await assert.rejects(s.onboarding.materialReady('book', CONCEPTS), /No .*chapters\.json yet/);
     fs.writeFileSync(path.join(s.studyDir, 'notebooks', 'book', 'material', 'chapters.json'), '[]');
     await assert.rejects(s.onboarding.materialReady('book', CONCEPTS), /There are no chapters synced yet/);
-    fs.writeFileSync(path.join(s.studyDir, 'notebooks', 'book', 'material', 'chapters.json'), JSON.stringify([{ n: 1, name: 'One', file: 'material/chapters/01-one.md' }]));
+    fs.writeFileSync(path.join(s.studyDir, 'notebooks', 'book', 'material', 'chapters.json'), JSON.stringify([{ n: 1, name: 'One', file: 'chapters/01-one.md' }]));
+    await assert.rejects(s.onboarding.materialReady('book', CONCEPTS), /needs a summary for every chapter .*missing for 1\./);
+    fs.writeFileSync(path.join(s.studyDir, 'notebooks', 'book', 'material', 'chapters.json'), JSON.stringify([{ n: 1, name: 'One', file: 'chapters/01-one.md', summary: 'x'.repeat(501) }]));
+    await assert.rejects(s.onboarding.materialReady('book', CONCEPTS), /chapter 1: the summary has 501 characters; the most is 500, spaces included/);
+    fs.writeFileSync(path.join(s.studyDir, 'notebooks', 'book', 'material', 'chapters.json'), JSON.stringify([{ n: 1, name: 'One', file: 'chapters/01-one.md', summary: 'One.' }]));
     await assert.rejects(s.onboarding.materialReady('book', CONCEPTS), /Chapter 1's file .* is missing or empty/);
-    await assert.rejects(s.onboarding.materialReady('book', ['a', 'b', 'c', ' a ']), /Give 4–10 distinct key concepts/);
+    await assert.rejects(s.onboarding.materialReady('book', ['a', 'b', 'c', ' a ']), /Give 5–10 distinct key concepts/);
     assert.equal((await s.state()).material, null);
 
     s.writeMaterial('book', 2);
@@ -239,13 +249,14 @@ test('Yes with the material ready: intro and Q1 in a new conversation, then the 
     assert.deepEqual(r.got[2]!.onboarding, {
       phase: 'start',
       stage: 'active',
+      question_count: 8,
       last_question: 1,
       key_concepts: CONCEPTS,
       conversation_ids: [cid(2)],
       first_question: FIRST_QUESTION,
     });
     assert.equal(r.got[2]!.notebook?.slug, 'book');
-    assert.deepEqual(r.got[3]!.onboarding, { phase: 'answer', stage: 'active', last_question: 1, key_concepts: CONCEPTS, conversation_ids: [cid(2)] });
+    assert.deepEqual(r.got[3]!.onboarding, { phase: 'answer', stage: 'active', question_count: 8, last_question: 1, key_concepts: CONCEPTS, conversation_ids: [cid(2)] });
     // The raw answer is a note of mine, saved by the service
     const answer = (await s.rows()).find((n) => n.body === 'Quiero diseñar sistemas que escalen')!;
     assert.deepEqual([answer.type, answer.conversationId, answer.notebookId], ['note', cid(2), (await s.nbs.bySlug('book'))!.id]);
@@ -268,7 +279,7 @@ test('skips, progress, /stop pauses with the point reached, silence after it, /o
     await s.onboarding.progress('book', { question: 4 });
 
     const stopped = await s.send('/stop');
-    assert.deepEqual(stopped, [STOPPED_TEXT, '⏸️ Onboarding de Book en pausa (ibas por la pregunta 4 de 9). Lo retomas con /onboarding.']);
+    assert.deepEqual(stopped, [STOPPED_TEXT, '⏸️ Onboarding de Book en pausa (ibas por la pregunta 4 de 8). Lo retomas con /onboarding.']);
     assert.equal((await s.state()).stage, 'paused');
     assert.equal(s.conversations.current(), null);
     const pausedNote = (await s.rows()).at(-1)!;
@@ -287,20 +298,20 @@ test('skips, progress, /stop pauses with the point reached, silence after it, /o
     ]);
 
     const resumed = await s.send('/onboarding');
-    assert.deepEqual(resumed, ['▶️ Retomamos el onboarding de Book donde lo dejaste (ibas por la pregunta 4 de 9). Puedes saltarte cualquier pregunta; /stop lo pausa.']);
+    assert.deepEqual(resumed, ['▶️ Retomamos el onboarding de Book donde lo dejaste (ibas por la pregunta 4 de 8). Puedes saltarte cualquier pregunta; /stop lo pausa.']);
     await s.send('sé algo de SQL');
     await s.settle();
     assert.deepEqual(r.got.slice(before).map((p) => [p.event, p.conversation_id, p.onboarding?.phase]), [
       ['onboarding', cid(2), 'resume'],
       ['message', cid(2), 'answer'],
     ]);
-    assert.deepEqual(r.got[before]!.onboarding, { phase: 'resume', stage: 'active', last_question: 4, key_concepts: CONCEPTS, conversation_ids: [cid(1), cid(2)] });
+    assert.deepEqual(r.got[before]!.onboarding, { phase: 'resume', stage: 'active', question_count: 8, last_question: 4, key_concepts: CONCEPTS, conversation_ids: [cid(1), cid(2)] });
     assert.equal((await s.rows()).find((n) => n.body === 'se me ocurrió otra cosa')!.conversationId, null);
 
     // The idle timeout pauses it too, with the same message
     s.clock.advance(60 * 60_000);
     await s.settle();
-    assert.equal(s.texts().at(-1), '⏸️ Onboarding de Book en pausa (ibas por la pregunta 4 de 9). Lo retomas con /onboarding.');
+    assert.equal(s.texts().at(-1), '⏸️ Onboarding de Book en pausa (ibas por la pregunta 4 de 8). Lo retomas con /onboarding.');
     assert.equal((await s.state()).stage, 'paused');
     assert.equal(r.got.at(-1)!.reason, 'idle');
 
@@ -387,6 +398,79 @@ test('a restart resumes an onboarding conversation under 60 minutes old; a stale
     await stale.settle();
     assert.equal(r.got.length, count);
     assert.match((await stale.send('/onboarding'))[0]!, /^▶️ Retomamos el onboarding de Book/);
+  } finally {
+    r.close();
+  }
+});
+
+test('a state saved with the nine-question numbering resumes in the eight-question one, mapped once and kept for reference', async () => {
+  const r = await testReceiver();
+  try {
+    const s = await setup({ receiver: r });
+    await s.send('/notebook new Book');
+    s.writeMaterial('book');
+    await s.onboarding.materialReady('book', CONCEPTS);
+    const material = (await s.state()).material;
+    // As a421dff left it: paused right after the old Q3 (depth), no questionSet
+    await s.db
+      .update(notebooks)
+      .set({ onboarding: { stage: 'paused', material, lastQuestion: 3, conversationIds: [cid(7)], startedAt: '2026-11-07T11:00:00.000Z', doneAt: null } })
+      .where(eq(notebooks.slug, 'book'));
+    assert.deepEqual(await s.send('/onboarding'), ['▶️ Retomamos el onboarding de Book donde lo dejaste (ibas por la pregunta 2 de 8). Puedes saltarte cualquier pregunta; /stop lo pausa.']);
+    await s.settle();
+    assert.deepEqual([r.got.at(-1)!.onboarding?.last_question, r.got.at(-1)!.onboarding?.conversation_ids], [2, [cid(7), cid(1)]]);
+    const saved = await s.state();
+    assert.deepEqual([saved.questionSet, saved.lastQuestion, saved.legacyLastQuestion, saved.stage], [2, 2, 3, 'active']);
+
+    // Saved in the new numbering now, so it's never mapped again
+    await s.onboarding.progress('book', { question: 3 });
+    await s.send('/stop');
+    assert.match((await s.send('/onboarding'))[0]!, /ibas por la pregunta 3 de 8/);
+    assert.equal((await s.state()).legacyLastQuestion, 3);
+  } finally {
+    r.close();
+  }
+});
+
+test('legacy numbering maps every old question onto the eight', () => {
+  const legacy = (last: number | null) => currentNumbering({ stage: 'paused', material: null, lastQuestion: last, conversationIds: [], startedAt: null, doneAt: null });
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => legacy(n).lastQuestion), [1, 2, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual([legacy(null).lastQuestion, legacy(null).questionSet], [null, 2]);
+  const current = { stage: 'active' as const, material: null, lastQuestion: 3, conversationIds: [], startedAt: null, doneAt: null, questionSet: 2 as const };
+  assert.equal(currentNumbering(current), current);
+});
+
+test('answers in an onboarding conversation stay with its notebook when I create or switch to another meanwhile', async () => {
+  const r = await testReceiver();
+  try {
+    const s = await setup({ receiver: r });
+    await s.send('/notebook new Book');
+    s.writeMaterial('book');
+    await s.onboarding.materialReady('book', CONCEPTS);
+    await s.tap('Yes');
+    const book = (await s.nbs.bySlug('book'))!;
+
+    await s.send('/notebook new Other');
+    await s.send('para un examen');
+    await s.send('/notebook book');
+    await s.send('/notebook other');
+    await s.send('- un concepto durante el onboarding');
+    await s.settle();
+    const other = (await s.nbs.bySlug('other'))!;
+    const rows = await s.rows();
+    const answer = (body: string) => rows.find((n) => n.body === body)!;
+    assert.deepEqual([answer('para un examen').notebookId, answer('para un examen').conversationId], [book.id, cid(1)]);
+    assert.equal(answer('un concepto durante el onboarding').notebookId, book.id);
+    const forwarded = r.got.filter((p) => p.event === 'message');
+    assert.deepEqual(forwarded.map((p) => [p.notebook?.slug, p.onboarding?.phase]), [['book', 'answer'], ['book', 'answer']]);
+    assert.equal((await s.state('other')).stage, 'waiting_material');
+
+    // After /stop, notes go to the current notebook again and nothing is forwarded
+    await s.send('/stop');
+    await s.send('nota suelta');
+    await s.settle();
+    assert.equal((await s.rows()).find((n) => n.body === 'nota suelta')!.notebookId, other.id);
+    assert.equal(r.got.filter((p) => p.event === 'message').length, 2);
   } finally {
     r.close();
   }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createNotebooks, mergeChapters, parseChaptersJson, slugify, uniqueSlug, UserError } from '../src/notebooks.ts';
+import { chapterPath, createNotebooks, mergeChapters, parseChaptersJson, slugify, uniqueSlug, UserError } from '../src/notebooks.ts';
 import type { Chapter } from '../src/schema.ts';
 import { memLog, testDb, tmpStudyDir } from './helpers.ts';
 
@@ -75,13 +75,17 @@ test('create: row is current, slug unique, folder skeleton written and never ove
   const dir = path.join(s.studyDir, 'notebooks', a.slug);
   assert.deepEqual(fs.readdirSync(dir).sort(), ['AGENTS.md', 'glossary.md', 'material', 'progress.md']);
   assert.ok(fs.statSync(path.join(dir, 'material', 'chapters')).isDirectory());
-  assert.match(fs.readFileSync(path.join(dir, 'progress.md'), 'utf8'), /^# Designing Data-Intensive Applications\n## Goals and starting point/);
-  assert.match(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), /notebook `designing-data-intensive-applications`/);
+  assert.match(fs.readFileSync(path.join(dir, 'progress.md'), 'utf8'), /^# Designing Data-Intensive Applications\n## Why I'm taking it {8}\(instructor POV/);
+  assert.match(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), /notebook designing-data-intensive-applications\.\n/);
+  // The global files come with the first notebook
+  assert.deepEqual(fs.readdirSync(s.studyDir).sort(), ['AGENTS.md', 'notebooks', 'student-profile.md']);
 
   fs.writeFileSync(path.join(dir, 'progress.md'), 'mine');
+  fs.writeFileSync(path.join(s.studyDir, 'AGENTS.md'), 'my teaching notes');
   const b = await s.nbs.create('Designing Data-Intensive Applications');
   assert.equal(b.slug, 'designing-data-intensive-applications-2');
   assert.equal(fs.readFileSync(path.join(dir, 'progress.md'), 'utf8'), 'mine');
+  assert.equal(fs.readFileSync(path.join(s.studyDir, 'AGENTS.md'), 'utf8'), 'my teaching notes');
   assert.deepEqual((await s.nbs.list()).map((n) => [n.slug, n.current]), [
     ['designing-data-intensive-applications', false],
     ['designing-data-intensive-applications-2', true],
@@ -145,4 +149,43 @@ test('syncChapters keeps progress and clears an active chapter that disappeared'
   const nb = await s.nbs.syncChapters('designing-data-intensive-applications');
   assert.deepEqual(nb.chapters.map((c) => c.n), [1, 2]);
   assert.equal(nb.activeChapter, null);
+});
+
+test('chapter summaries: up to 500 characters counting spaces (and an emoji as one), optional in older files', () => {
+  const entry = (summary: unknown) => JSON.stringify([{ n: 1, name: 'Intro', file: 'chapters/01-intro.md', summary }]);
+  const exactly500 = `${'palabra '.repeat(62)}abcd`;
+  assert.equal(exactly500.length, 500);
+  assert.equal(parseChaptersJson(entry(exactly500))[0]!.summary, exactly500);
+  assert.throws(() => parseChaptersJson(entry(`${exactly500}e`)), /chapter 1: the summary has 501 characters; the most is 500, spaces included/);
+  assert.equal(parseChaptersJson(entry(`${'🧠'.repeat(499)}x`))[0]!.summary!.length, 999); // 500 characters, 999 UTF-16 units
+  assert.equal(parseChaptersJson(entry(`  ${'a'.repeat(500)}  `))[0]!.summary, 'a'.repeat(500)); // trimmed first
+  assert.throws(() => parseChaptersJson(entry(42)), /summary must be text/);
+  assert.deepEqual(parseChaptersJson(entry('')), [{ n: 1, name: 'Intro', file: 'chapters/01-intro.md' }]);
+  assert.deepEqual(parseChaptersJson('[{"n":1,"name":"Intro","file":"material/chapters/01-intro.md","status":"done"}]'), [{ n: 1, name: 'Intro', file: 'material/chapters/01-intro.md' }]);
+});
+
+test('mergeChapters takes a new summary, keeps the stored one when the file has none, and ignores status in the file', () => {
+  const stored: Chapter[] = [{ n: 1, name: 'One', file: 'a', summary: 'Kept.', status: 'done', preOfferedAt: 'p', doneAt: 'd' }, { n: 2, name: 'Two', file: 'b', status: 'todo', preOfferedAt: null, doneAt: null }];
+  assert.deepEqual(mergeChapters(stored, [{ n: 1, name: 'One', file: 'a' }, { n: 2, name: 'Two', file: 'b', summary: 'New.' }]), [
+    { n: 1, name: 'One', file: 'a', summary: 'Kept.', status: 'done', preOfferedAt: 'p', doneAt: 'd' },
+    { n: 2, name: 'Two', file: 'b', summary: 'New.', status: 'todo', preOfferedAt: null, doneAt: null },
+  ]);
+});
+
+test('chapter files resolve relative to material/, or to the notebook folder for older entries, and never outside it', () => {
+  assert.equal(chapterPath('/s/nb', 'chapters/01.md'), '/s/nb/material/chapters/01.md');
+  assert.equal(chapterPath('/s/nb', 'material/chapters/01.md'), '/s/nb/material/chapters/01.md');
+  assert.equal(chapterPath('/s/nb', '../../etc/passwd'), null);
+  assert.equal(chapterPath('/s/nb', '/etc/passwd'), null);
+});
+
+test('syncChapters stores summaries; a re-sync from a file without them keeps the stored ones', async () => {
+  const s = await setup();
+  await s.nbs.create('Book');
+  const file = path.join(s.studyDir, 'notebooks', 'book', 'material', 'chapters.json');
+  fs.writeFileSync(file, JSON.stringify([{ n: 1, name: 'One', file: 'chapters/01.md', summary: 'Logs and indexes.' }]));
+  assert.equal((await s.nbs.syncChapters('book')).chapters[0]!.summary, 'Logs and indexes.');
+  fs.writeFileSync(file, JSON.stringify([{ n: 1, name: 'One', file: 'chapters/01.md' }, { n: 2, name: 'Two', file: 'chapters/02.md' }]));
+  const nb = await s.nbs.syncChapters('book');
+  assert.deepEqual(nb.chapters.map((c) => c.summary), ['Logs and indexes.', undefined]);
 });

@@ -5,6 +5,7 @@ import type { Database } from './db.ts';
 import type { Logger } from './log.ts';
 import { notebooks, type Chapter, type Onboarding } from './schema.ts';
 import type { NotebookRow } from './store.ts';
+import { GLOBAL_AGENTS, notebookAgents, progressFile, STUDENT_PROFILE } from './study-files.ts';
 
 /** A problem to tell me (or the agent) in plain words, e.g. "There's no chapter 9" */
 export class UserError extends Error {
@@ -39,35 +40,22 @@ export function uniqueSlug(base: string, taken: Set<string>) {
 }
 
 /** A new notebook's onboarding: waiting for Cornellius to process the material (decision 57) */
-export const NEW_ONBOARDING: Onboarding = { stage: 'waiting_material', material: null, lastQuestion: null, conversationIds: [], startedAt: null, doneAt: null };
+export const NEW_ONBOARDING: Onboarding = { stage: 'waiting_material', material: null, lastQuestion: null, conversationIds: [], startedAt: null, doneAt: null, questionSet: 2 };
 
-/** How many key concepts material_ready takes: Q6 explores four or five of them (decision 59) */
-export const MIN_CONCEPTS = 4;
+/** How many key concepts material_ready takes: question 5 explores four or five of them (decisions 59, 66) */
+export const MIN_CONCEPTS = 5;
 export const MAX_CONCEPTS = 10;
 
-/** The files /notebook new creates (decisions 13–15, 62); the agent fills them in from onboarding on */
+/** The files /notebook new creates (decisions 13–15, 63); the agent fills them in from ingestion and onboarding on */
 export function skeletonFiles(title: string, slug: string): Record<string, string> {
-  return {
-    'AGENTS.md': `# ${title}
-
-Index for the Cornellius agent: where things are for this notebook. Read \`progress.md\` first.
-
-- \`progress.md\`: goals and starting point, the overall picture, each chapter's knows / gaps / reinforce, recurring gaps, and a dated log. You keep it up to date; chapter status in the database is the source of truth and \`progress.md\` mirrors it.
-- \`glossary.md\`: terms from this notebook.
-- Onboarding: my answers are notes in the database (the onboarding conversations); never copy them here. \`progress.md\` "Goals and starting point" holds your interpretation for teaching: what you observed (with the note ids that support it) kept apart from tentative hypotheses, and no fixed labels about my ability. General observations about how I learn go in \`~/study/AGENTS.md\`.
-- \`material/\`: the source (e.g. the PDF), the chapter texts in \`material/chapters/NN-<name>.md\`, and \`material/chapters.json\` (sync it with the \`sync_notebook\` tool).
-- My notes, questions and quizzes are in the database: use the Cornellius MCP tools (\`list_notes\`, \`search_notes\`, \`get_note\`, \`list_quizzes\`, \`query_sql\`) with notebook \`${slug}\`.
-`,
-    'progress.md': `# ${title}
-## Goals and starting point
-## Overall picture
-## Chapters
-## Recurring gaps
-## Log
-`,
-    'glossary.md': `# Glossary: ${title}\n`,
-  };
+  return { 'AGENTS.md': notebookAgents(title, slug), 'progress.md': progressFile(title), 'glossary.md': `# Glossary: ${title}\n` };
 }
+
+/** The files at the top of ~/study/ (decision 64), written only when missing */
+export const GLOBAL_FILES: Record<string, string> = { 'AGENTS.md': GLOBAL_AGENTS, 'student-profile.md': STUDENT_PROFILE };
+
+/** Most characters (spaces included) a chapter summary in chapters.json may have (decision 65) */
+export const MAX_SUMMARY = 500;
 
 export type ChapterEvents = {
   /** After /chapter <n> or set_chapter; firstOpen is true until the pre-quiz offer was sent (preOfferedAt) */
@@ -76,10 +64,23 @@ export type ChapterEvents = {
   chapterDone?: (notebook: NotebookRow, chapter: Chapter, completed: boolean) => Promise<void>;
 };
 
-/** chapters.json, as the agent writes it (decision 41) */
-export type ChapterSpec = { n: number; name: string; file: string };
+/** chapters.json, as the agent writes it (decisions 41, 65); summary is missing in older files */
+export type ChapterSpec = { n: number; name: string; file: string; summary?: string };
 
-/** Validates chapters.json: an array of {n, name, file} with unique positive integer n */
+/** Characters as people count them (code points), spaces included */
+export const charCount = (text: string) => [...text].length;
+
+/**
+ * A chapter file's path inside the notebook folder: relative to material/ (decision 65), or, in older files,
+ * relative to the notebook folder (starting with material/). Null when it would leave the folder.
+ */
+export function chapterPath(notebookDir: string, file: string) {
+  if (path.isAbsolute(file)) return null;
+  const full = path.resolve(notebookDir, file.startsWith('material/') ? file : path.join('material', file));
+  return full.startsWith(path.resolve(notebookDir) + path.sep) ? full : null;
+}
+
+/** Validates chapters.json: an array of {n, name, file, summary?} with unique positive integer n; status is never read */
 export function parseChaptersJson(text: string): ChapterSpec[] {
   let data: unknown;
   try {
@@ -94,17 +95,23 @@ export function parseChaptersJson(text: string): ChapterSpec[] {
     if (!ok) throw new UserError(`chapters.json entry ${i + 1} needs n (a positive integer), name and file`);
     if (seen.has(c.n)) throw new UserError(`chapters.json has chapter ${c.n} twice`);
     seen.add(c.n);
-    return { n: c.n, name: c.name.trim(), file: c.file.trim() };
+    if (c.summary !== undefined && c.summary !== null && typeof c.summary !== 'string') throw new UserError(`chapters.json chapter ${c.n}: summary must be text`);
+    const summary = typeof c.summary === 'string' ? c.summary.trim() : '';
+    if (charCount(summary) > MAX_SUMMARY) {
+      throw new UserError(`chapters.json chapter ${c.n}: the summary has ${charCount(summary)} characters; the most is ${MAX_SUMMARY}, spaces included`);
+    }
+    return { n: c.n, name: c.name.trim(), file: c.file.trim(), ...(summary ? { summary } : {}) };
   });
 }
 
-/** Merges chapters.json into the stored chapters by n: status and dates are kept, new ones start todo */
+/** Merges chapters.json into the stored chapters by n: status, dates and (when the file has none) the summary are kept; new ones start todo */
 export function mergeChapters(stored: Chapter[], specs: ChapterSpec[]): Chapter[] {
   const old = new Map(stored.map((c) => [c.n, c]));
   return specs
     .map((s) => {
       const prev = old.get(s.n);
-      return { n: s.n, name: s.name, file: s.file, status: prev?.status ?? 'todo', preOfferedAt: prev?.preOfferedAt ?? null, doneAt: prev?.doneAt ?? null };
+      const summary = s.summary ?? prev?.summary;
+      return { n: s.n, name: s.name, file: s.file, ...(summary ? { summary } : {}), status: prev?.status ?? 'todo', preOfferedAt: prev?.preOfferedAt ?? null, doneAt: prev?.doneAt ?? null };
     })
     .sort((a, b) => a.n - b.n);
 }
@@ -135,15 +142,21 @@ export function createNotebooks(opts: { db: Database; studyDir: string; log: Log
     return (await db.update(notebooks).set(set).where(eq(notebooks.id, id)).returning())[0]!;
   }
 
-  /** Creates the folder and its files; existing files are never overwritten */
-  async function writeSkeleton(title: string, slug: string) {
-    const dir = folder(slug);
-    await fs.mkdir(path.join(dir, 'material', 'chapters'), { recursive: true });
-    for (const [name, content] of Object.entries(skeletonFiles(title, slug))) {
+  /** Writes files that don't exist yet; existing ones are never overwritten */
+  async function writeMissing(dir: string, files: Record<string, string>) {
+    for (const [name, content] of Object.entries(files)) {
       await fs.writeFile(path.join(dir, name), content, { flag: 'wx' }).catch((err: NodeJS.ErrnoException) => {
         if (err.code !== 'EEXIST') throw err;
       });
     }
+  }
+
+  /** Creates the folder and its files, plus ~/study/AGENTS.md and student-profile.md if they're missing */
+  async function writeSkeleton(title: string, slug: string) {
+    const dir = folder(slug);
+    await fs.mkdir(path.join(dir, 'material', 'chapters'), { recursive: true });
+    await writeMissing(dir, skeletonFiles(title, slug));
+    await writeMissing(studyDir, GLOBAL_FILES);
     return dir;
   }
 
@@ -248,7 +261,9 @@ export function createNotebooks(opts: { db: Database; studyDir: string; log: Log
       if (!nb.onboarding?.material) return 'Cornellius hasn\'t marked the material as processed yet.';
       if (!nb.chapters.length) return 'There are no chapters synced yet.';
       for (const c of nb.chapters) {
-        const size = await fs.stat(path.join(folder(nb.slug), c.file)).then((st) => (st.isFile() ? st.size : 0), () => 0);
+        const file = chapterPath(folder(nb.slug), c.file);
+        if (!file) return `Chapter ${c.n}'s file (${c.file}) is outside the notebook folder.`;
+        const size = await fs.stat(file).then((st) => (st.isFile() ? st.size : 0), () => 0);
         if (!size) return `Chapter ${c.n}'s file (${c.file}) is missing or empty.`;
       }
       return null;

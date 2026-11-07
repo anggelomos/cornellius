@@ -270,8 +270,9 @@ export function buildMcpServer(deps: McpDeps) {
     {
       title: 'Sync chapters from chapters.json',
       description:
-        'Read material/chapters.json in the notebook folder ([{"n": 1, "name": "…", "file": "material/chapters/01-….md"}]) ' +
-        'and merge it into the database by chapter number: existing chapters keep their status, new ones start as todo, ' +
+        'Read material/chapters.json in the notebook folder ([{"n": 1, "name": "…", "file": "chapters/01-….md", "summary": "≤ 500 characters"}]; ' +
+        'file is relative to material/, older files relative to the notebook folder also work; summary is optional here) ' +
+        'and merge it into the database by chapter number: existing chapters keep their status (and their summary when the file has none), new ones start as todo, ' +
         'missing ones are dropped. Defaults to the current notebook.',
       inputSchema: { notebook: z.string().optional().describe('Notebook slug; default the current one') },
     },
@@ -288,11 +289,12 @@ export function buildMcpServer(deps: McpDeps) {
       description:
         'After you prepared the material the user sent you (material/chapters/NN-<name>.md files and material/chapters.json): ' +
         'syncs chapters.json like sync_notebook, checks that every chapter file exists and is not empty, and records the key ' +
-        'concepts for onboarding question 6. Only then can the user start onboarding with Yes or /onboarding in Telegram; ' +
+        'concepts for onboarding question 5. Every chapter in chapters.json needs a summary (at most 500 characters, spaces ' +
+        'included). Writes nothing in progress.md; put the concepts under "Main concepts" yourself. Only then can the user start onboarding with Yes or /onboarding in Telegram; ' +
         'tell them so after this succeeds. Can be called again to replace the concepts. Defaults to the current notebook.',
       inputSchema: {
         notebook: z.string().optional().describe('Notebook slug; default the current one'),
-        key_concepts: z.array(z.string().min(1).max(200)).min(4).max(10).describe('4–10 key concepts from different parts of the material'),
+        key_concepts: z.array(z.string().min(1).max(200)).min(5).max(10).describe('5–10 key concepts from different parts of the material'),
       },
     },
     tool('material_ready', async ({ notebook, key_concepts }: { notebook?: string; key_concepts: string[] }) => {
@@ -306,12 +308,12 @@ export function buildMcpServer(deps: McpDeps) {
     {
       title: 'Record onboarding progress',
       description:
-        'During onboarding: after asking a guiding question, record its number (1–9; every concept question is 6) so a pause ' +
+        'During onboarding: after asking a guiding question, record its number (1–8; every concept question is 5) so a pause ' +
         'resumes from there; when the onboarding is finished, call it with done: true (no summary for the user to approve). ' +
         'Give exactly one of question or done. Defaults to the current notebook.',
       inputSchema: {
         notebook: z.string().optional().describe('Notebook slug; default the current one'),
-        question: z.number().int().min(1).max(9).optional(),
+        question: z.number().int().min(1).max(8).optional(),
         done: z.boolean().optional(),
       },
     },

@@ -40,7 +40,7 @@ export type OnboardingHooks = {
  */
 export function createConversations(opts: {
   store: Pick<Store, 'getNote' | 'latestConversation'>;
-  notebooks: Pick<Notebooks, 'current' | 'folder'>;
+  notebooks: Pick<Notebooks, 'current' | 'folder' | 'byId'>;
   waker: Pick<Waker, 'send'>;
   say: (text: string) => Promise<void>;
   log: Logger;
@@ -104,14 +104,23 @@ export function createConversations(opts: {
       if (!note.conversationId) return;
       if (open?.id !== note.conversationId) log.info({ conversationId: note.conversationId, noteId: note.id }, 'conversation opened');
       arm(note.conversationId, idleMs);
-      const onboarding = open!.onboarding !== null ? await onboardingInfo(open!.onboarding, 'answer') : undefined;
+      const onboardingId = open!.onboarding;
+      const onboarding = onboardingId !== null ? await onboardingInfo(onboardingId, 'answer') : undefined;
+      // An onboarding conversation is about its own notebook, whichever is current now
+      const notebook = onboardingId !== null ? ((await notebooks.byId(onboardingId).catch(() => null)) ?? undefined) : undefined;
       const parent = note.replyTo ? await store.getNote(note.replyTo).catch(() => null) : null;
       const extra = { conversation_id: note.conversationId, message: brief(note), replied_to: parent && brief(parent), ...(onboarding ? { onboarding } : {}) };
-      void waker.send(await payload('message', extra));
+      void waker.send(await payload('message', extra, notebook));
     },
 
     /** The open conversation's onboarding notebook, if it's an onboarding conversation */
     onboardingNotebook: () => open?.onboarding ?? null,
+
+    /** The notebook of a note in this conversation, when it's the open onboarding one (decision 67); else null */
+    async notebookOf(conversationId: string | null) {
+      if (!conversationId || open?.id !== conversationId || open.onboarding === null) return null;
+      return notebooks.byId(open.onboarding);
+    },
 
     /**
      * Opens a new conversation for a notebook's onboarding (decision 60), ending the open one first (reason
