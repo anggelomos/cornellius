@@ -29,8 +29,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     internalToken: required(env, 'INTERNAL_TOKEN'),
     // artifact-hub's agent port (loopback only, no auth)
     artifactHubUrl: env.ARTIFACT_HUB_URL || 'http://127.0.0.1:7173',
-    // The quiz page template from ang-skills (step 16); quiz creation refuses until it's set
-    quizTemplateDir: env.QUIZ_TEMPLATE_DIR || undefined,
     // Bearer token the Grok bot sends to /mcp
     mcpToken: required(env, 'MCP_TOKEN'),
     titles: {

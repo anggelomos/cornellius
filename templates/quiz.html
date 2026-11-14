@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="robots" content="noindex, nofollow">
+<title>Quiz · Cornellius</title>
+<script>
+  // Follows the device's light or dark setting
+  const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+  const setTheme = () => (document.documentElement.dataset.theme = darkQuery.matches ? "dark" : "light");
+  setTheme();
+  darkQuery.addEventListener("change", setTheme);
+</script>
+<style>
+  /* Cornellius quiz page (decision 55), the approved "Ledger" look: flat surfaces, hairline rules, mono numerals,
+     blue accent. Runs on artifact-hub in a sandboxed frame with no network, so system fonts and nothing external. */
+  :root {
+    color-scheme: light;
+    --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
+    --bg: #ffffff; --surface: #ffffff; --sunk: #f7f8fa; --line: #e6e9ee; --line-strong: #d0d5dd; --text: #111418; --muted: #5e6672; --faint: #6a717c;
+    --accent: #0b63e5; --accent-hover: #0952c0; --accent-soft: #eaf2fe; --on-accent: #ffffff; --ring: rgba(11,99,229,.2); --radius: 6px;
+    --ok: #0e7a46; --ok-bg: #e6f5ec; --part: #9a5800; --part-bg: #fff3df; --bad: #be3329; --bad-bg: #fdebe9;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0a0c10; --surface: #0a0c10; --sunk: #12151b; --line: #1f242d; --line-strong: #2f3642; --text: #e9ecf1; --muted: #9aa3b0; --faint: #7d8694;
+    --accent: #5b9dff; --accent-hover: #7cb0ff; --accent-soft: #10213d; --on-accent: #0a0c10; --ring: rgba(91,157,255,.3);
+    --ok: #5ad19a; --ok-bg: #0f2a1d; --part: #f1b75a; --part-bg: #2e2312; --bad: #f2877e; --bad-bg: #331a18;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font: 400 16px/1.55 var(--font); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; font-feature-settings: "tnum" 1; }
+  button, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .wrap { width: min(640px, 100% - 40px); margin: 0 auto; padding: 48px 0 128px; }
+
+  .tag { display: inline-block; font-size: 12px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+  .eyebrow { margin: 20px 0 6px; font: 500 12px/1.4 var(--mono); letter-spacing: .02em; color: var(--accent); }
+  h1 { margin: 0; font-size: 24px; line-height: 1.2; font-weight: 600; letter-spacing: -.02em; }
+  .sub { margin: 8px 0 0; font-size: 15px; color: var(--muted); }
+
+  textarea { width: 100%; min-height: 84px; resize: none; overflow: hidden; display: block; padding: 10px 12px; border: 1px solid var(--line); border-radius: calc(var(--radius) - 4px);
+    background: var(--sunk); color: var(--text); font-size: 16px; line-height: 1.5; transition: border-color .15s, box-shadow .15s; }
+  textarea::placeholder { color: var(--faint); }
+  textarea:focus { outline: none; background: var(--surface); border-color: var(--accent); box-shadow: 0 0 0 4px var(--ring); }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 20px; border-radius: var(--radius); border: 1px solid var(--line-strong);
+    background: var(--surface); color: var(--text); font-size: 16px; font-weight: 550; transition: background .15s, border-color .15s; }
+  .btn:hover { border-color: var(--faint); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn[disabled] { opacity: .4; cursor: default; }
+
+  .verdict { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
+  .verdict::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .verdict.correct { color: var(--ok); background: var(--ok-bg); } .verdict.partial { color: var(--part); background: var(--part-bg); } .verdict.wrong { color: var(--bad); background: var(--bad-bg); }
+  .k { margin: 16px 0 4px; font-size: 12px; font-weight: 600; color: var(--faint); letter-spacing: .04em; text-transform: uppercase; }
+  .ans { margin: 0; white-space: pre-wrap; word-break: break-word; color: var(--text); }
+  .ans.empty { color: var(--faint); font-style: italic; }
+  .fb { margin: 0; white-space: pre-wrap; color: var(--muted); }
+  .warn { margin: 16px 0 0; padding: 12px 14px; border-radius: calc(var(--radius) - 4px); background: var(--part-bg); color: var(--text); font-size: 15px; }
+  .warn.error { background: var(--bad-bg); }
+
+  .score { display: flex; align-items: baseline; gap: 10px; }
+  .score b { font-size: 44px; line-height: 1; font-weight: 650; letter-spacing: -.03em; }
+  .score span { color: var(--muted); }
+  .meter { display: flex; gap: 3px; height: 6px; margin: 16px 0 10px; }
+  .meter i { display: block; border-radius: 3px; }
+  .meter .correct { background: var(--ok); } .meter .partial { background: var(--part); } .meter .wrong { background: var(--bad); }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; }
+  .legend .correct::before { background: var(--ok); } .legend .partial::before { background: var(--part); } .legend .wrong::before { background: var(--bad); }
+  .summary { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .summary p { margin: 0; white-space: pre-wrap; }
+
+  .sent { margin-top: 32px; }
+  .sent .icon { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-weight: 700; margin-bottom: 14px; }
+  .sent h2 { margin: 0 0 6px; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+  .sent p { margin: 0 0 18px; color: var(--muted); }
+
+  .list { margin-top: 28px; }
+  .row { position: relative; display: grid; grid-template-columns: 40px 1fr; gap: 4px 12px; padding: 22px 0; border-top: 1px solid var(--line); }
+  .row:last-of-type { border-bottom: 1px solid var(--line); }
+  .row::before { content: ""; position: absolute; left: -20px; top: 22px; bottom: 22px; width: 2px; background: transparent; transition: background .15s; }
+  .row:focus-within::before { background: var(--accent); }
+  .row .n { font: 13px/1.6 var(--mono); color: var(--faint); padding-top: 2px; }
+  .row.answered .n { color: var(--accent); }
+  .row .q { display: block; margin: 0 0 12px; font-weight: 600; line-height: 1.45; }
+  .row .body { min-width: 0; }
+  .head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+  .filter { display: inline-flex; margin-top: 22px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .filter button { min-height: 40px; padding: 0 14px; border: 0; background: transparent; font-size: 14px; font-weight: 550; color: var(--muted); }
+  .filter button.on { background: var(--accent-soft); color: var(--accent); }
+  .stat { margin-top: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+
+  /* the send bar sits above the phone keyboard on artifact-hub, which covers the frame instead of resizing it */
+  .dock { position: fixed; left: 0; right: 0; bottom: var(--artifact-inset-bottom, 0px); z-index: 4; background: var(--bg); border-top: 1px solid var(--line); }
+  .dock .in { width: min(640px, 100% - 40px); margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0 calc(12px + env(safe-area-inset-bottom)); }
+  .dock .count { font: 14px/1 var(--mono); color: var(--muted); }
+  .dock .count b { color: var(--text); font-weight: 600; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main class="wrap" id="app"></main>
+
+<!-- Filled in by the Cornellius service (decision 55): the quiz, and its results once graded -->
+<script type="application/json" id="quiz-data">{{quiz_json}}</script>
+
+<script>
+"use strict";
+const quiz = JSON.parse(document.getElementById("quiz-data").textContent);
+const onHub = !!(window.Artifact && window.Artifact.hub);
+// answer: the form; sending: submit under way; sent: submitted, waiting for grading; closed: expired; results: graded
+const state = { phase: quiz.results ? "results" : "answer", answers: {}, confirmEmpty: false, filter: "all", error: null };
+
+const app = document.getElementById("app");
+const h = (tag, attrs = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  return el;
+};
+const n = () => quiz.questions.length;
+const isAnswered = (q) => !!(state.answers[q.field] || "").trim();
+const answered = () => quiz.questions.filter(isAnswered).length;
+const LABEL = { correct: "Correcta", partial: "Parcial", wrong: "Incorrecta" };
+const pad = (i) => String(i).padStart(2, "0");
+const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+const counts = (items) => Object.fromEntries(["correct", "partial", "wrong"].map((v) => [v, items.filter((i) => i.verdict === v).length]));
+document.title = `${quiz.title} · ${quiz.chapter.name}`;
+
+function header() {
+  return h("header", {},
+    h("span", { class: "tag" }, "Cornellius"),
+    h("p", { class: "eyebrow" }, `${quiz.kind === "pre" ? "Pre-quiz" : "Post-quiz"} · Capítulo ${quiz.chapter.n}`),
+    h("h1", {}, quiz.chapter.name),
+    h("p", { class: "sub" }, `${quiz.notebook.title} · ${n()} preguntas`),
+    state.phase === "answer" || state.phase === "sending"
+      ? h("p", { class: "sub" }, quiz.kind === "pre" ? "Responde con lo que sepas ahora; no pasa nada si no sabes algo." : "Responde con tus palabras; no hace falta que sea perfecto.")
+      : null);
+}
+
+function grow(t) { t.style.height = "auto"; t.style.height = `${t.scrollHeight + 2}px`; }
+function refreshProgress() {
+  document.querySelectorAll("[data-progress]").forEach((el) => (el.innerHTML = `<b>${answered()}</b>/${n()} respondidas`));
+  document.querySelectorAll(".row[data-field]").forEach((row) => row.classList.toggle("answered", isAnswered({ field: row.dataset.field })));
+}
+
+// The answer view: one form, a field q<item id> per question. On artifact-hub, artifact.js sends the form as
+// {form, values} on submit and keeps what's typed as a draft, filled back in on the next load
+function answerView() {
+  const sending = state.phase === "sending";
+  const empty = n() - answered();
+  const form = h("form", { name: "quiz", id: "quiz-form", onsubmit: onSubmit },
+    h("div", { class: "list" }, quiz.questions.map((q) => {
+      const t = h("textarea", { name: q.field, id: q.field, rows: 3, placeholder: "Escribe tu respuesta", "aria-label": `Respuesta a la pregunta ${q.position}`, autocomplete: "off", autocapitalize: "sentences", readonly: sending });
+      t.value = state.answers[q.field] || "";
+      t.addEventListener("input", () => { state.answers[q.field] = t.value; grow(t); if (state.confirmEmpty) { state.confirmEmpty = false; render(); } else refreshProgress(); });
+      requestAnimationFrame(() => grow(t));
+      return h("section", { class: "row", "data-field": q.field },
+        h("span", { class: "n" }, pad(q.position)),
+        h("div", { class: "body" }, h("label", { class: "q", for: q.field }, q.question), t));
+    })),
+    state.confirmEmpty && empty ? h("p", { class: "warn", role: "status" }, `${empty} sin responder. Se enviarán vacías.`) : null,
+    state.error ? h("p", { class: "warn error", role: "alert" }, state.error) : null);
+  return [header(), form,
+    h("div", { class: "dock" }, h("div", { class: "in" },
+      h("span", { class: "count", "data-progress": "" }),
+      h("button", { type: "button", class: "btn primary", id: "send", disabled: sending, onclick: trySubmit },
+        sending ? "Enviando…" : state.confirmEmpty && empty ? "Enviar igualmente" : "Enviar")))];
+}
+
+// Blank answers ask once; the second press sends. The form is submitted only here, so artifact.js sends it only then
+function trySubmit() {
+  if (state.phase !== "answer") return;
+  if (answered() < n() && !state.confirmEmpty) { state.confirmEmpty = true; state.error = null; return render(); }
+  document.getElementById("quiz-form").requestSubmit();
+}
+function onSubmit(e) {
+  e.preventDefault(); // artifact.js sends it; the page itself never navigates
+  if (!onHub) { state.error = "Este quiz se responde desde su enlace de Telegram."; state.confirmEmpty = false; return render(); }
+  state.phase = "sending"; state.confirmEmpty = false; state.error = null;
+  render();
+}
+document.addEventListener("artifact:submitted", () => { state.phase = "sent"; render(true); });
+document.addEventListener("artifact:error", (e) => {
+  state.phase = "answer";
+  state.error = `No se pudo enviar: ${e.detail || "error del servidor"}. Inténtalo de nuevo.`;
+  render();
+});
+
+function sentView() {
+  return h("section", { class: "sent" },
+    h("div", { class: "icon", "aria-hidden": "true" }, "✓"),
+    h("h2", {}, "Respuestas enviadas"),
+    h("p", {}, "Cornellius las está corrigiendo. Los resultados aparecerán en esta misma página y te aviso por Telegram."));
+}
+function closedView() {
+  return h("section", { class: "sent" },
+    h("h2", {}, "Este quiz ya no acepta respuestas"),
+    h("p", {}, "Pide uno nuevo a Cornellius con /quiz en Telegram."));
+}
+
+function resultsView() {
+  const r = quiz.results;
+  const c = counts(r.items);
+  const shown = r.items.filter((it) => state.filter === "all" || it.verdict !== "correct");
+  const pts = (r.score * r.items.length).toFixed(1).replace(".0", "");
+  return [header(),
+    h("section", { class: "stat" },
+      h("div", { class: "score" }, h("b", {}, `${Math.round(r.score * 100)}%`), h("span", {}, `${pts} de ${r.items.length} puntos`)),
+      h("div", { class: "meter", "aria-hidden": "true" }, ["correct", "partial", "wrong"].filter((v) => c[v]).map((v) => h("i", { class: v, style: `flex:${c[v]}` }))),
+      h("div", { class: "legend" }, h("span", { class: "correct" }, plural(c.correct, "correcta", "correctas")), h("span", { class: "partial" }, plural(c.partial, "parcial", "parciales")), h("span", { class: "wrong" }, plural(c.wrong, "incorrecta", "incorrectas"))),
+      h("div", { class: "summary" }, h("p", { class: "k", style: "margin-top:0" }, "Resumen"), h("p", {}, r.summary))),
+    h("div", { class: "filter", role: "group" },
+      h("button", { type: "button", class: state.filter === "all" ? "on" : "", "aria-pressed": String(state.filter === "all"), onclick: () => { state.filter = "all"; render(); } }, `Todas · ${r.items.length}`),
+      h("button", { type: "button", class: state.filter === "review" ? "on" : "", "aria-pressed": String(state.filter === "review"), onclick: () => { state.filter = "review"; render(); } }, `Para repasar · ${c.partial + c.wrong}`)),
+    h("div", { class: "list" }, shown.map((it) => h("section", { class: "row" },
+      h("span", { class: "n" }, pad(it.position)),
+      h("div", { class: "body" },
+        h("div", { class: "head" }, h("p", { class: "q", style: "margin:0" }, it.question), h("span", { class: `verdict ${it.verdict}` }, LABEL[it.verdict])),
+        h("p", { class: "k" }, "Tu respuesta"), h("p", { class: `ans${it.answer ? "" : " empty"}` }, it.answer || "Sin respuesta"),
+        h("p", { class: "k" }, "Comentario"), h("p", { class: "fb" }, it.feedback)))))];
+}
+
+function render(toTop = false) {
+  const y = scrollY;
+  const views = { answer: answerView, sending: answerView, sent: () => [header(), sentView()], closed: () => [header(), closedView()], results: resultsView };
+  app.replaceChildren(...views[state.phase]().flat());
+  refreshProgress();
+  scrollTo(0, toTop ? 0 : y);
+}
+
+// The hub's state: a submitted or done quiz shows "sent" until the graded page replaces this one (the hub reloads
+// the frame when the service puts the results in); an expired one is closed. Drafts artifact.js filled back in
+// are read from the form, without re-rendering, so typing is never interrupted.
+if (onHub) {
+  Artifact.onUpdate((st) => {
+    if (state.phase === "results") return;
+    if (st.data && st.data.results) { Object.assign(quiz, st.data); state.phase = "results"; return render(true); }
+    if (st.status === "responded" || st.status === "done") { if (state.phase !== "sent") { state.phase = "sent"; render(true); } return; }
+    if (st.readOnly) { if (state.phase !== "closed") { state.phase = "closed"; render(true); } return; }
+    if (state.phase === "answer") {
+      document.querySelectorAll("#quiz-form textarea").forEach((t) => { state.answers[t.name] = t.value; grow(t); });
+      refreshProgress();
+    }
+  });
+}
+
+render();
+</script>
+</body>
+</html>

@@ -11,6 +11,7 @@ import { createNotebooks } from './notebooks.ts';
 import { createOffers } from './offers.ts';
 import { createOnboarding } from './onboarding.ts';
 import { createQueryRunner } from './query-sql.ts';
+import { TEMPLATE_DIR } from './quiz-page.ts';
 import { createQuizWaiter } from './quiz-waiter.ts';
 import { createQuizService } from './quizzes.ts';
 import { quizzes as quizzesTable } from './schema.ts';
@@ -126,7 +127,7 @@ const quizService = createQuizService({
   hub,
   sendLink: (text) => say(text),
   watch: (q) => waiter.watch(q),
-  templateDir: config.quizTemplateDir,
+  templateDir: TEMPLATE_DIR,
   log,
 });
 for (const q of await quizService.openQuizzes().catch((err) => (log.error({ err }, 'could not list open quizzes'), []))) waiter.watch(q);

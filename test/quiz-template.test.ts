@@ -2,11 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadTemplate, PLACEHOLDER, renderQuizPage, TEMPLATE_FILE, type QuizPageData } from '../src/quiz-page.ts';
+import { loadTemplate, PLACEHOLDER, renderQuizPage, TEMPLATE_DIR, TEMPLATE_FILE, type QuizPageData } from '../src/quiz-page.ts';
 
-// The real template lives in ang-skills (decision 55, build plan step 16); these checks run where that checkout is
-const DIR = process.env.QUIZ_TEMPLATE_DIR || '/home/anggelomos/Projects/ang-skills/cornellius-quiz';
-const present = fs.existsSync(path.join(DIR, TEMPLATE_FILE));
+// The template ships with the service (decision 55): templates/quiz.html
+const DIR = TEMPLATE_DIR;
 
 const data: QuizPageData = {
   quiz_id: 7,
@@ -18,7 +17,12 @@ const data: QuizPageData = {
   results: null,
 };
 
-test('the quiz template follows decision 55: one placeholder in the quiz-data script, a form, nothing external', { skip: !present && `no template at ${DIR}` }, async () => {
+test('the service reads the template bundled in the repo', () => {
+  assert.equal(path.resolve(DIR), path.resolve(import.meta.dirname, '..', 'templates'));
+  assert.ok(fs.existsSync(path.join(DIR, TEMPLATE_FILE)));
+});
+
+test('the quiz template follows decision 55: one placeholder in the quiz-data script, a form, nothing external', async () => {
   const html = await loadTemplate(DIR);
   assert.equal(html.split(PLACEHOLDER).length, 2);
   assert.match(html, new RegExp(`<script type="application/json" id="quiz-data">${PLACEHOLDER.replace(/[{}]/g, '\\$&')}</script>`));
@@ -34,7 +38,7 @@ test('the quiz template follows decision 55: one placeholder in the quiz-data sc
   for (const text of ['Respuestas enviadas', 'Para repasar', 'Resumen', 'Este quiz ya no acepta respuestas']) assert.ok(html.includes(text), text);
 });
 
-test('the rendered quiz template keeps the data inside its script tag', { skip: !present && `no template at ${DIR}` }, async () => {
+test('the rendered quiz template keeps the data inside its script tag', async () => {
   const page = renderQuizPage(await loadTemplate(DIR), data);
   const json = /<script type="application\/json" id="quiz-data">([\s\S]*?)<\/script>/.exec(page)![1]!;
   assert.deepEqual(JSON.parse(json), data);

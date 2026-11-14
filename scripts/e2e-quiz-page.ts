@@ -1,6 +1,6 @@
 /**
  * End-to-end check of the quiz page (build plan step 16) against the live artifact-hub, with the service's own code:
- * renders the template in QUIZ_TEMPLATE_DIR with a labelled test quiz, publishes it, pairs a throwaway headless
+ * renders the bundled template (templates/quiz.html) with a labelled test quiz, publishes it, pairs a throwaway headless
  * Chromium with the hub, answers on a phone-sized screen (draft restore, the blank-answer warning, submit), reads the
  * response like the quiz waiter does, marks it done, puts graded results on the same page like grading does, checks
  * the results view, and deletes the test artifact. Sends nothing on Telegram and wakes no agent.
@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHubClient } from '../src/hub.ts';
-import { loadTemplate, renderQuizPage, type QuizPageData } from '../src/quiz-page.ts';
+import { loadTemplate, renderQuizPage, TEMPLATE_DIR, type QuizPageData } from '../src/quiz-page.ts';
 import { responseValues } from '../src/quiz-waiter.ts';
 
 const SHOTS = process.argv[2];
@@ -42,7 +42,7 @@ const quiz: QuizPageData = {
   results: null,
 };
 
-const template = await loadTemplate(process.env.QUIZ_TEMPLATE_DIR);
+const template = await loadTemplate(TEMPLATE_DIR);
 const created = await hub.create({ title: 'Cornellius e2e check (test, deleted after)', project: 'cornellius-e2e', type: 'quiz', html: renderQuizPage(template, quiz), data: quiz });
 ok('publish: the hub takes the rendered page', created.id && created.status === 'awaiting', created.status);
 

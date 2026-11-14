@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { UserError } from './notebooks.ts';
 
 /**
@@ -22,11 +23,13 @@ export type QuizPageData = {
 };
 
 export const TEMPLATE_FILE = 'quiz.html';
+/** The template ships with the service: templates/quiz.html in this repo, /app/templates in the image (decision 55) */
+export const TEMPLATE_DIR = fileURLToPath(new URL('../templates/', import.meta.url));
 export const PLACEHOLDER = '{{quiz_json}}';
 
-/** Reads the quiz page template from ang-skills (step 16); read on every render, so a template update needs no restart */
+/** Reads the quiz page template (TEMPLATE_DIR in production, a test folder in tests) on every render */
 export async function loadTemplate(dir: string | undefined) {
-  if (!dir) throw new UserError('The quiz page template is not set up yet (QUIZ_TEMPLATE_DIR is empty).');
+  if (!dir) throw new UserError('The quiz page template is not set up.');
   const file = path.join(dir, TEMPLATE_FILE);
   const html = await fs.readFile(file, 'utf8').catch(() => {
     throw new UserError(`The quiz page template is missing: ${file}.`);
