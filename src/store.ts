@@ -142,6 +142,14 @@ export function createStore(db: Database) {
       };
     },
 
+    /**
+     * A conversation's first note (the help text marks a /help conversation, decision 70). By id, the order notes were
+     * stored in: my messages carry Telegram's whole-second date and the bot's carry the database clock
+     */
+    async firstNoteOf(conversationId: string): Promise<NoteRow | null> {
+      return first(await db.select().from(notes).where(eq(notes.conversationId, conversationId)).orderBy(asc(notes.id)).limit(1));
+    },
+
     /** Notes of these types created since `since` that still have no title */
     async untitledSince(since: Date, types: NoteRow['type'][]) {
       return db

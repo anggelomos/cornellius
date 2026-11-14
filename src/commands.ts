@@ -1,5 +1,6 @@
 import type { Logger } from './log.ts';
 import { UserError, type Notebooks } from './notebooks.ts';
+import { helpText } from './help.ts';
 import type { Command } from './parse.ts';
 import type { Chapter } from './schema.ts';
 import type { NotebookRow, Store } from './store.ts';
@@ -27,6 +28,8 @@ export function createCommands(deps: {
   onboarding?: () => Promise<void>;
   /** /quiz (step 12) */
   quiz?: (args: string) => Promise<void>;
+  /** /help: the help text inside a new help conversation, then the agent's help event (decision 70) */
+  help?: () => Promise<void>;
   /** /stop (step 11); returns false when no conversation is open */
   stop?: () => Promise<boolean>;
 }) {
@@ -107,6 +110,9 @@ export function createCommands(deps: {
         case 'onboarding':
           if (deps.onboarding) return await deps.onboarding();
           return await say("Onboarding isn't available yet.");
+        case 'help':
+          if (deps.help) return await deps.help();
+          return await say(helpText());
         case 'stop':
           if (deps.stop && (await deps.stop())) return;
           return await say('No conversation is open.');

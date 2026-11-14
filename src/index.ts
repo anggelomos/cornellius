@@ -1,6 +1,7 @@
 import { loadConfig } from './config.ts';
 import { createApp } from './app.ts';
 import { syncCommandMenu } from './command-menu.ts';
+import { helpText } from './help.ts';
 import { createCommands } from './commands.ts';
 import { createConversations } from './conversations.ts';
 import { createCore } from './core.ts';
@@ -77,6 +78,12 @@ const commands = createCommands({
   notebookCreated: (nb) => onboarding.materialRequest(nb),
   onboarding: () => onboarding.command(),
   stop: () => conversations.stop(),
+  // /help: a help conversation, so the help text carries its id (that's how a restart recognises it), then the agent
+  help: async () => {
+    await conversations.openHelp();
+    await say(helpText());
+    await conversations.helpEvent();
+  },
   quiz: (args) => offers.quizCommand(args),
 });
 const telegramApi = createTelegramApi(config.telegram.botToken);
@@ -90,6 +97,7 @@ const core = createCore({
   conversationIdFor: (parsed) => conversations.idFor(parsed),
   currentConversationId: () => conversations.current(),
   conversationNotebook: (id) => conversations.notebookOf(id),
+  isHelpConversation: (id) => conversations.isHelp(id),
   afterSave: async (note) => {
     titler.queue(note);
     await conversations.noteSaved(note);

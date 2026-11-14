@@ -2,7 +2,7 @@
 export type MyNoteType = 'concept' | 'action' | 'question' | 'note';
 
 /** Every command the bot handles, in the order of Telegram's command menu (decision 69) */
-export const COMMANDS = ['notebook', 'chapter', 'quiz', 'questions', 'close', 'onboarding', 'stop'] as const;
+export const COMMANDS = ['notebook', 'chapter', 'quiz', 'questions', 'close', 'onboarding', 'help', 'stop'] as const;
 export type Command = (typeof COMMANDS)[number];
 
 /** The command menu's descriptions (shown when typing "/"); one per command, so the menu can't drift from the handlers */
@@ -13,6 +13,7 @@ export const COMMAND_DESCRIPTIONS: Record<Command, string> = {
   questions: 'Ver las preguntas abiertas del cuaderno',
   close: 'Cerrar una pregunta (respóndele con /close)',
   onboarding: 'Empezar o retomar el onboarding del cuaderno',
+  help: 'Cómo funciona Cornellius; luego pregunta lo que quieras',
   stop: 'Terminar la conversación con Cornellius',
 };
 

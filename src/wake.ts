@@ -3,7 +3,7 @@ import type { Logger } from './log.ts';
 /** What I get on Telegram when the agent can't be reached after every retry */
 export const WAKE_FAILED_TEXT = "⚠️ I couldn't reach Cornellius just now. Your note is saved; try @ again in a bit.";
 
-export type WakeEvent = 'message' | 'onboarding' | 'conversation_ended' | 'create_pre_chapter_quiz' | 'create_post_chapter_quiz' | 'quiz_submitted';
+export type WakeEvent = 'message' | 'onboarding' | 'help' | 'conversation_ended' | 'create_pre_chapter_quiz' | 'create_post_chapter_quiz' | 'quiz_submitted';
 
 /** The minimal wake payload (decision 26); the agent pulls everything else through MCP and ~/study/ */
 export type WakePayload = {
@@ -19,6 +19,8 @@ export type WakePayload = {
   quiz?: { id?: number; chapter: number; kind: 'pre' | 'post' };
   /** The onboarding event, and every message event in an onboarding conversation (decisions 57–61) */
   onboarding?: OnboardingField;
+  /** "help" on the help event and on every message and conversation_ended of a /help conversation (decision 70) */
+  mode?: 'help';
   /** conversation_ended: why it ended */
   reason?: 'stop' | 'idle' | 'new_conversation';
   sent_at: string;

@@ -1,4 +1,5 @@
 import type { Logger } from './log.ts';
+import { unknownCommandText } from './help.ts';
 import { parseMessage, type Command, type Parsed } from './parse.ts';
 import type { NotebookRow, NoteRow, Store } from './store.ts';
 import type { InlineButton, TelegramApi } from './telegram.ts';
@@ -6,11 +7,8 @@ import type { Update } from './telegram-in.ts';
 
 export const SAVED_REACTION = '👍';
 export const SAVE_FAILED_TEXT = "⚠️ I couldn't save that. Please send it again in a moment.";
-export const HELP_TEXT = [
-  'Notes: "- " concept, "!" action, "?" question, no prefix a plain note.',
-  'Start a message with "@" (or "?@", "-@", "!@") to ask Cornellius.',
-  'Commands: /notebook, /chapter, /quiz, /questions, /close (as a reply to a question), /stop, /onboarding (start or resume it).',
-].join('\n');
+/** The reply to an unknown command (e.g. /start): the commands, from the registry, and /help */
+export const HELP_TEXT = unknownCommandText();
 
 export type OutgoingType = 'agent_reply' | 'bot_message';
 
@@ -45,6 +43,8 @@ export type CoreDeps = {
    * keeps its notebook even if I switch or create another meanwhile (decision 67). Null: the current notebook
    */
   conversationNotebook?: (conversationId: string | null) => Promise<NotebookRow | null>;
+  /** Whether a conversation is a /help conversation, whose messages aren't study notes (decision 70) */
+  isHelpConversation?: (conversationId: string | null) => Promise<boolean>;
   /** Handles a command; until the commands step it only answers that it isn't there yet */
   onCommand?: (command: Command, args: string, update: Extract<Update, { kind: 'message' }>) => Promise<void>;
 };
@@ -102,9 +102,18 @@ export function createCore(deps: CoreDeps) {
     let note: NoteRow | null;
     try {
       const conversationId = deps.conversationIdFor?.(parsed) ?? null;
-      const notebook = (await deps.conversationNotebook?.(conversationId)) ?? (await store.currentNotebook());
       const replyTo = u.replyToMessageId ? await store.noteByTelegramId(u.replyToMessageId) : null;
-      note = await store.insertNote({
+      // In help mode a message is a question about the app: kept as a plain note, word for word, outside any notebook
+      const help = conversationId !== null && (await deps.isHelpConversation?.(conversationId));
+      const notebook = help ? null : ((await deps.conversationNotebook?.(conversationId)) ?? (await store.currentNotebook()));
+      note = await store.insertNote(help ? {
+        type: 'note',
+        body: u.text.trim(),
+        telegramMessageId: u.messageId,
+        replyTo: replyTo?.id ?? null,
+        conversationId,
+        createdAt: u.date,
+      } : {
         type: parsed.type,
         body: parsed.body,
         notebookId: notebook?.id ?? null,
@@ -139,6 +148,12 @@ export function createCore(deps: CoreDeps) {
     // Edits of commands, of messages that were never stored, or into a command leave everything as it was
     if (!existing || parsed.kind !== 'note' || existing.type === 'agent_reply' || existing.type === 'bot_message') {
       log.info({ messageId: u.messageId }, 'edit ignored');
+      return;
+    }
+    // A help-mode message stays a plain note: only its text changes
+    if (await deps.isHelpConversation?.(existing.conversationId)) {
+      await store.updateNote(existing.id, { body: u.text.trim(), editedAt: u.editDate });
+      log.info({ noteId: existing.id }, 'help note edited');
       return;
     }
     const status = parsed.type !== 'question' ? null : existing.type === 'question' ? existing.status : 'open';

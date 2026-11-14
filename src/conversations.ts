@@ -3,6 +3,7 @@ import type { Logger } from './log.ts';
 import type { Notebooks } from './notebooks.ts';
 import type { Parsed } from './parse.ts';
 import type { NoteRow, NotebookRow, Store } from './store.ts';
+import { HELP_TITLE } from './help.ts';
 import type { OnboardingField, WakeEvent, WakePayload, Waker } from './wake.ts';
 
 export const IDLE_MS = 60 * 60_000;
@@ -39,7 +40,7 @@ export type OnboardingHooks = {
  * each note, and the open conversation is held in memory and recovered from the notes after a restart.
  */
 export function createConversations(opts: {
-  store: Pick<Store, 'getNote' | 'latestConversation'>;
+  store: Pick<Store, 'getNote' | 'latestConversation' | 'firstNoteOf'>;
   notebooks: Pick<Notebooks, 'current' | 'folder' | 'byId'>;
   waker: Pick<Waker, 'send'>;
   say: (text: string) => Promise<void>;
@@ -51,14 +52,16 @@ export function createConversations(opts: {
   onboarding?: OnboardingHooks;
 }) {
   const { store, notebooks, waker, log, idleMs = IDLE_MS, now = () => new Date(), schedule = defaultSchedule, newId = randomUUID } = opts;
-  /** onboarding: the notebook id when this is an onboarding conversation */
-  let open: { id: string; timer: Timer; onboarding: number | null } | null = null;
+  /** onboarding: the notebook id when this is an onboarding conversation; help: a /help conversation (decision 70) */
+  let open: { id: string; timer: Timer; onboarding: number | null; help: boolean } | null = null;
   /** The last idle ending, which runs from a timer */
   let ending: Promise<void> = Promise.resolve();
 
-  function arm(id: string, ms: number, onboarding = open?.id === id ? open.onboarding : null) {
+  /** Starts or restarts the idle timer; the same conversation keeps its kind unless one is given */
+  function arm(id: string, ms: number, kind: { onboarding?: number | null; help?: boolean } = {}) {
+    const same = open?.id === id ? open : null;
     open?.timer.cancel();
-    open = { id, timer: schedule(() => void (ending = end('idle')), ms), onboarding };
+    open = { id, timer: schedule(() => void (ending = end('idle')), ms), onboarding: kind.onboarding ?? same?.onboarding ?? null, help: kind.help ?? same?.help ?? false };
   }
 
   /** The payload, about the current notebook unless another one is given */
@@ -78,11 +81,11 @@ export function createConversations(opts: {
 
   async function end(reason: EndReason) {
     if (!open) return;
-    const { id, onboarding } = open;
+    const { id, onboarding, help } = open;
     open.timer.cancel();
     open = null;
-    log.info({ conversationId: id, reason }, 'conversation ended');
-    void waker.send(await payload('conversation_ended', { conversation_id: id, reason }));
+    log.info({ conversationId: id, reason, help }, 'conversation ended');
+    void waker.send(await payload('conversation_ended', { conversation_id: id, reason, ...(help ? { mode: 'help' as const } : {}) }));
     if (onboarding !== null) await opts.onboarding?.ended(onboarding, reason).catch((err) => log.error({ err, notebookId: onboarding }, 'onboarding not paused'));
   }
 
@@ -109,7 +112,13 @@ export function createConversations(opts: {
       // An onboarding conversation is about its own notebook, whichever is current now
       const notebook = onboardingId !== null ? ((await notebooks.byId(onboardingId).catch(() => null)) ?? undefined) : undefined;
       const parent = note.replyTo ? await store.getNote(note.replyTo).catch(() => null) : null;
-      const extra = { conversation_id: note.conversationId, message: brief(note), replied_to: parent && brief(parent), ...(onboarding ? { onboarding } : {}) };
+      const extra = {
+        conversation_id: note.conversationId,
+        message: brief(note),
+        replied_to: parent && brief(parent),
+        ...(onboarding ? { onboarding } : {}),
+        ...(open!.help ? { mode: 'help' as const } : {}),
+      };
       void waker.send(await payload('message', extra, notebook));
     },
 
@@ -129,9 +138,34 @@ export function createConversations(opts: {
     async openOnboarding(notebookId: number) {
       if (open) await end('new_conversation');
       const id = newId();
-      arm(id, idleMs, notebookId);
+      arm(id, idleMs, { onboarding: notebookId, help: false });
       log.info({ conversationId: id, notebookId }, 'onboarding conversation opened');
       return id;
+    },
+
+    /**
+     * /help (decision 70): opens a help conversation, ending the open one first (reason new_conversation). My next
+     * messages join it without @ and reach the agent with mode "help"; the caller sends the help text, then helpEvent.
+     */
+    async openHelp() {
+      if (open) await end('new_conversation');
+      const id = newId();
+      arm(id, idleMs, { onboarding: null, help: true });
+      log.info({ conversationId: id }, 'help conversation opened');
+      return id;
+    },
+
+    /** Wakes the agent with the help event in the open help conversation */
+    async helpEvent() {
+      void waker.send(await payload('help', { conversation_id: open?.id ?? null, mode: 'help' }));
+    },
+
+    /** Whether a conversation is a /help one: the open one, or (after a restart) one whose first message is the help text */
+    async isHelp(conversationId: string | null) {
+      if (!conversationId) return false;
+      if (open?.id === conversationId) return open.help;
+      const first = await store.firstNoteOf(conversationId).catch(() => null);
+      return !!first && first.type === 'bot_message' && first.body.startsWith(HELP_TITLE);
     },
 
     /** Wakes the agent with the onboarding event in the open conversation */
@@ -145,7 +179,7 @@ export function createConversations(opts: {
      * Quiz events (create_*_chapter_quiz, quiz_submitted) go out with the open conversation's id, if any, about the
      * quiz's notebook (which may not be the current one any more)
      */
-    async event(event: Exclude<WakeEvent, 'message' | 'onboarding' | 'conversation_ended'>, quiz: WakePayload['quiz'], notebook?: NotebookRow) {
+    async event(event: Exclude<WakeEvent, 'message' | 'onboarding' | 'help' | 'conversation_ended'>, quiz: WakePayload['quiz'], notebook?: NotebookRow) {
       void waker.send(await payload(event, { conversation_id: open?.id ?? null, quiz }, notebook));
     },
 
@@ -163,7 +197,9 @@ export function createConversations(opts: {
       if (!latest || latest.stopped) return null;
       const left = idleMs - (now().getTime() - latest.lastActivity.getTime());
       if (left <= 0) return null;
-      arm(latest.conversationId, left, await opts.onboarding?.notebookFor(latest.conversationId).catch(() => null) ?? null);
+      const first = await store.firstNoteOf(latest.conversationId).catch(() => null);
+      const help = !!first && first.type === 'bot_message' && first.body.startsWith(HELP_TITLE);
+      arm(latest.conversationId, left, { onboarding: help ? null : ((await opts.onboarding?.notebookFor(latest.conversationId).catch(() => null)) ?? null), help });
       log.info({ conversationId: latest.conversationId, minutesLeft: Math.round(left / 60_000) }, 'conversation resumed');
       return latest.conversationId;
     },
