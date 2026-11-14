@@ -66,6 +66,10 @@ export function createHubClient(baseUrl = 'http://127.0.0.1:7173', { timeoutMs =
     create: (a: { title: string; project: string; type: string; html: string; data?: unknown }) => request<Artifact>('POST', '/api/artifacts', a),
     update: (id: string, patch: { html?: string; data?: unknown; status?: Artifact['status'] }) => request<Artifact>('PATCH', `/api/artifacts/${encodeURIComponent(id)}`, patch),
     get: (id: string) => request<Artifact>('GET', `/api/artifacts/${encodeURIComponent(id)}`),
+    /** Deletes an artifact (the end-to-end check removes its test page) */
+    remove: (id: string) => request<unknown>('DELETE', `/api/artifacts/${encodeURIComponent(id)}`),
+    /** A one-time code that pairs a browser with the hub (the end-to-end check pairs its throwaway browser) */
+    pairCode: () => request<{ code: string; pairUrl: string }>('POST', '/api/pair-codes', {}),
     /** Long poll (the hub caps it at 60 s): returns once I've responded, the artifact is done, expired or gone, or time's up */
     wait: (id: string, seconds = 55) => request<Artifact>('GET', `/api/artifacts/${encodeURIComponent(id)}/wait?timeout=${seconds}`, undefined, (seconds + 15) * 1000),
   };

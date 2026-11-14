@@ -14,7 +14,8 @@
     "db:verify": "node --env-file=.env scripts/verify-db.ts",
     "telegram:webhook": "node --env-file=.env scripts/set-webhook.ts",
     "db:verify-query-sql": "node --env-file=.env scripts/verify-query-sql.ts",
-    "study:upgrade": "node --env-file=.env scripts/upgrade-study-files.ts"
+    "study:upgrade": "node --env-file=.env scripts/upgrade-study-files.ts",
+    "quiz:e2e": "node --env-file=.env scripts/e2e-quiz-page.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
