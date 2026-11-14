@@ -110,6 +110,11 @@ export function createCommands(deps: {
         case 'stop':
           if (deps.stop && (await deps.stop())) return;
           return await say('No conversation is open.');
+        default: {
+          // Every command in COMMANDS (and so in the menu) must have a case above
+          const unhandled: never = command;
+          return await say(`/${String(unhandled)} isn't available.`);
+        }
       }
     } catch (err) {
       if (err instanceof UserError) return say(err.message);

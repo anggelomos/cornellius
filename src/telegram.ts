@@ -92,6 +92,15 @@ export function createTelegramApi(token: string, { fetch: doFetch = fetch, baseU
       );
     },
 
+    /** The command menu for one chat (the bot only answers my private chat) */
+    async setMyCommands(commands: { command: string; description: string }[], chatId: number) {
+      await call('setMyCommands', { commands, scope: { type: 'chat', chat_id: chatId } });
+    },
+
+    async getMyCommands(chatId: number) {
+      return call<{ command: string; description: string }[]>('getMyCommands', { scope: { type: 'chat', chat_id: chatId } });
+    },
+
     async getMe() {
       return call<{ id: number; username: string }>('getMe', {});
     },

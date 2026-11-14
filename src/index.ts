@@ -1,5 +1,6 @@
 import { loadConfig } from './config.ts';
 import { createApp } from './app.ts';
+import { syncCommandMenu } from './command-menu.ts';
 import { createCommands } from './commands.ts';
 import { createConversations } from './conversations.ts';
 import { createCore } from './core.ts';
@@ -79,6 +80,8 @@ const commands = createCommands({
   quiz: (args) => offers.quizCommand(args),
 });
 const telegramApi = createTelegramApi(config.telegram.botToken);
+// The "/" menu in Telegram, from the same list as the handlers; never awaited, so it can't hold up startup
+void syncCommandMenu({ telegram: telegramApi, chatId: config.telegram.userId, log });
 const core = createCore({
   store,
   telegram: telegramApi,

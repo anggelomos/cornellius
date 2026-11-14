@@ -1,8 +1,23 @@
 /** The note types I write; agent_reply and bot_message are only for outgoing messages */
 export type MyNoteType = 'concept' | 'action' | 'question' | 'note';
 
-export const COMMANDS = ['notebook', 'chapter', 'quiz', 'stop', 'close', 'questions', 'onboarding'] as const;
+/** Every command the bot handles, in the order of Telegram's command menu (decision 69) */
+export const COMMANDS = ['notebook', 'chapter', 'quiz', 'questions', 'close', 'onboarding', 'stop'] as const;
 export type Command = (typeof COMMANDS)[number];
+
+/** The command menu's descriptions (shown when typing "/"); one per command, so the menu can't drift from the handlers */
+export const COMMAND_DESCRIPTIONS: Record<Command, string> = {
+  notebook: 'Ver, cambiar o crear cuadernos (/notebook new <título>)',
+  chapter: 'Ver capítulos, abrir uno (/chapter <n>) o terminarlo (/chapter done)',
+  quiz: 'Pedir un quiz del capítulo activo (/quiz pre o /quiz post)',
+  questions: 'Ver las preguntas abiertas del cuaderno',
+  close: 'Cerrar una pregunta (respóndele con /close)',
+  onboarding: 'Empezar o retomar el onboarding del cuaderno',
+  stop: 'Terminar la conversación con Cornellius',
+};
+
+/** The menu as Telegram's setMyCommands takes it */
+export const commandMenu = () => COMMANDS.map((command) => ({ command, description: COMMAND_DESCRIPTIONS[command] }));
 
 export type Parsed =
   | { kind: 'command'; command: Command; args: string }
