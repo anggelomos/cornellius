@@ -116,6 +116,8 @@ export function createCore(deps: CoreDeps) {
       } : {
         type: parsed.type,
         body: parsed.body,
+        // A title I typed (`title -: body`, decision 71); otherwise the title step writes one
+        ...(parsed.title ? { title: parsed.title } : {}),
         notebookId: notebook?.id ?? null,
         chapter: notebook?.activeChapter ?? null,
         telegramMessageId: u.messageId,
@@ -157,13 +159,14 @@ export function createCore(deps: CoreDeps) {
       return;
     }
     const status = parsed.type !== 'question' ? null : existing.type === 'question' ? existing.status : 'open';
-    const changed = parsed.type !== existing.type || parsed.body !== existing.body;
+    const title = parsed.title ?? null;
+    const changed = parsed.type !== existing.type || parsed.body !== existing.body || (title !== null && title !== existing.title);
     const note = await store.updateNote(existing.id, {
       type: parsed.type,
       body: parsed.body,
       status,
-      // A new text needs a new title; the title step re-queues it
-      ...(changed ? { title: null } : {}),
+      // A typed title replaces the old one; otherwise a new text needs a new title, which the title step re-queues
+      ...(changed ? { title } : {}),
       editedAt: u.editDate,
     });
     log.info({ noteId: existing.id, type: parsed.type }, 'note edited');

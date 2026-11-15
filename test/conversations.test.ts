@@ -98,6 +98,11 @@ test('the payload carries the notebook, its folder and the active chapter', asyn
     assert.deepEqual(p.active_chapter, { n: 3, name: 'Storage and Retrieval' });
     assert.deepEqual(p.message, { note_id: (await s.rows())[0]!.id, type: 'note', text: 'hello' });
     assert.equal(p.sent_at, '2026-11-02T12:00:00.000Z');
+    // A typed title (decision 71) goes with the message
+    await s.send('?@ Lag -: why does it grow?');
+    await s.settle();
+    const titled = r.got.filter((x) => x.event === 'message')[1]!;
+    assert.deepEqual(titled.message, { note_id: (await s.rows()).at(-1)!.id, type: 'question', text: 'why does it grow?', title: 'Lag' });
   } finally {
     r.close();
   }

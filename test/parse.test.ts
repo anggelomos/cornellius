@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseMessage } from '../src/parse.ts';
 
-const note = (type: string, body: string, wake = false) => ({ kind: 'note', type, body, wake });
+const note = (type: string, body: string, wake = false, title?: string) => ({ kind: 'note', type, body, wake, ...(title ? { title } : {}) });
 
 const cases: [string, ReturnType<typeof parseMessage> | ReturnType<typeof note>][] = [
   // Prefixes
@@ -33,6 +33,17 @@ const cases: [string, ReturnType<typeof parseMessage> | ReturnType<typeof note>]
   ['hi @ you', note('note', 'hi @ you')],
   ['?@foo', note('question', '@foo')],
   ['- see @ x', note('concept', 'see @ x')],
+  // Titles: `title -: body` (decision 71)
+  ['Logs -: append-only, never rewritten', note('note', 'append-only, never rewritten', false, 'Logs')],
+  ['- Log compaction -: keeps the last value per key', note('concept', 'keeps the last value per key', false, 'Log compaction')],
+  ['?@ Lag -: why does it grow?', note('question', 'why does it grow?', true, 'Lag')],
+  ['A -: b -: c', note('note', 'b -: c', false, 'A')],
+  ['Título -:\nlínea uno\nlínea dos', note('note', 'línea uno\nlínea dos', false, 'Título')],
+  ['no title-: here', note('note', 'no title-: here')],
+  ['no title -:here', note('note', 'no title -:here')],
+  ['-: no title', note('note', '-: no title')],
+  ['Only a title -:', note('note', 'Only a title -:')],
+  ['line one\nline two -: body', note('note', 'line one\nline two -: body')],
   // Commands
   ['/notebook', { kind: 'command', command: 'notebook', args: '' }],
   ['/notebook new Designing Data-Intensive Apps', { kind: 'command', command: 'notebook', args: 'new Designing Data-Intensive Apps' }],

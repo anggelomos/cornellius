@@ -59,6 +59,15 @@ test('concepts, questions and actions get a title; notes, bot messages and agent
   ]);
 });
 
+test('a note with a typed title keeps it and never asks the model', async () => {
+  const { model, asked } = scriptedModel(['Generated']);
+  const s = await setup(model);
+  await s.core.handleUpdate(msg(1, '- Mine -: a concept with my own title'));
+  await s.titler.idle();
+  assert.deepEqual(asked, []);
+  assert.deepEqual((await s.rows()).map((r) => [r.title, r.body]), [['Mine', 'a concept with my own title']]);
+});
+
 test('failures are retried 4 times with growing delays, then the title stays empty and the note is kept', async () => {
   const fail = () => new Error('OpenRouter 401: No auth credentials found');
   const { model, asked } = scriptedModel([fail(), fail(), fail(), fail(), fail()]);

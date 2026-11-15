@@ -190,6 +190,25 @@ test('an edit that changes nothing keeps the title', async () => {
   assert.deepEqual(s.edited, []);
 });
 
+test('a typed title (`title -: body`) is saved with the note, and edits keep, change or drop it', async () => {
+  const s = await setup();
+  await s.core.handleUpdate(msg(1, '- Compaction -: keeps the last value per key'));
+  let [row] = await s.rows();
+  assert.deepEqual([row!.type, row!.title, row!.body], ['concept', 'Compaction', 'keeps the last value per key']);
+
+  await s.core.handleUpdate(edit(1, '- Compaction -: keeps the last value per key'));
+  assert.deepEqual(s.edited, []); // nothing changed
+
+  await s.core.handleUpdate(edit(1, '- Log compaction -: keeps the last value per key'));
+  [row] = await s.rows();
+  assert.deepEqual([row!.title, row!.body], ['Log compaction', 'keeps the last value per key']);
+
+  await s.core.handleUpdate(edit(1, '- keeps only the last value'));
+  [row] = await s.rows();
+  assert.deepEqual([row!.title, row!.body], [null, 'keeps only the last value']); // the title step writes a new one
+  assert.equal(s.edited.length, 2);
+});
+
 test('button taps are answered', async () => {
   const s = await setup();
   await s.core.handleUpdate({ kind: 'callback_query', updateId: 1, callbackQueryId: 'cb', data: 'x', messageId: 5 });

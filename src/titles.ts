@@ -86,9 +86,9 @@ export function createTitler(opts: {
     log.error({ noteId: note.id, attempts: retryDelaysMs.length + 1 }, 'title gave up; it stays empty');
   }
 
-  /** Starts a title for the note if its type gets one; never throws and never blocks the caller */
-  function queue(note: Pick<NoteRow, 'id' | 'type' | 'body'>) {
-    if (!model || !TITLED_TYPES.has(note.type) || !note.body.trim()) return;
+  /** Starts a title for the note if its type gets one and I didn't type one; never throws and never blocks the caller */
+  function queue(note: Pick<NoteRow, 'id' | 'type' | 'body'> & { title?: string | null }) {
+    if (!model || !TITLED_TYPES.has(note.type) || note.title || !note.body.trim()) return;
     const job = run(note).finally(() => running.delete(job));
     running.add(job);
   }

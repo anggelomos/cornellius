@@ -10,9 +10,9 @@ export type WakePayload = {
   event: WakeEvent;
   conversation_id: string | null;
   /** The message that woke the agent, for `message` */
-  message: { note_id: number; type: string; text: string } | null;
+  message: { note_id: number; type: string; text: string; title?: string } | null;
   /** The note that message replies to, if any */
-  replied_to: { note_id: number; type: string; text: string } | null;
+  replied_to: { note_id: number; type: string; text: string; title?: string } | null;
   notebook: { slug: string; name: string; folder: string } | null;
   active_chapter: { n: number; name: string } | null;
   /** quiz_submitted and the quiz events */

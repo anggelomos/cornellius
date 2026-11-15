@@ -19,7 +19,8 @@ const defaultSchedule = (fn: () => void, ms: number): Timer => {
   return { cancel: () => clearTimeout(t) };
 };
 
-const brief = (n: NoteRow) => ({ note_id: n.id, type: n.type, text: n.body });
+/** A note in a wake payload; its title only when it has one (one I typed, decision 71, or a generated one) */
+const brief = (n: NoteRow) => ({ note_id: n.id, type: n.type, text: n.body, ...(n.title ? { title: n.title } : {}) });
 
 export type EndReason = 'stop' | 'idle' | 'new_conversation';
 
