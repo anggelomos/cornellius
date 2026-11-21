@@ -13,7 +13,7 @@ import { localIso, parseBound } from './time.ts';
 
 export type McpDeps = {
   core: Pick<Core, 'send' | 'react'>;
-  store: Pick<Store, 'getNote' | 'listNotes' | 'searchNotes' | 'repliesTo' | 'notebookSlugs' | 'listQuizzes' | 'closeQuestion'>;
+  store: Pick<Store, 'getNote' | 'listNotes' | 'searchNotes' | 'repliesTo' | 'notebookSlugs' | 'listQuizzes' | 'closeQuestion' | 'moveNotes'>;
   notebooks: Pick<Notebooks, 'bySlug' | 'openChapter' | 'finishChapter' | 'syncChapters'>;
   /** material_ready and onboarding_progress (decisions 58, 61) */
   onboarding?: Pick<OnboardingService, 'materialReady' | 'progress'>;
@@ -337,6 +337,29 @@ export function buildMcpServer(deps: McpDeps) {
       if (note.status === 'closed') throw new UserError(`Question ${note_id} is already closed.`);
       await store.closeQuestion(note_id);
       return { closed: note_id };
+    }),
+  );
+
+  server.registerTool(
+    'move_notes',
+    {
+      title: 'Move notes to another chapter',
+      description:
+        "Move the user's saved study notes (concept, action, question, note) to chapter `chapter`: of the notebook they're already in " +
+        '(all must be in the same one), or of the notebook `notebook` (slug) to move them there. The chapter must exist in that notebook; ' +
+        'notes without a chapter can be given one. All or none: if any id is missing, not a study note or in no notebook, nothing moves. ' +
+        'Only the named notes move, not replies to them. Sends nothing on Telegram: confirm with send_message. ' +
+        'Only when the user asks you to; never on your own.',
+      inputSchema: {
+        note_ids: z.array(z.number().int().positive()).min(1).max(50),
+        chapter: z.number().int().positive(),
+        notebook: z.string().optional().describe('Target notebook slug; omit to keep the notes in their notebook'),
+      },
+    },
+    tool('move_notes', async ({ note_ids, chapter, notebook }: { note_ids: number[]; chapter: number; notebook?: string }) => {
+      const moved = await store.moveNotes(note_ids, chapter, notebook);
+      const slugs = await store.notebookSlugs();
+      return { moved: moved.length, notes: moved.map((n) => noteView(n, slugs)) };
     }),
   );
 

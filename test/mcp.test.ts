@@ -84,7 +84,7 @@ test('the tool list matches the design', async () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } } }));
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((t) => t.name).sort(), [
-      'close_question', 'get_note', 'list_notes', 'list_quizzes', 'material_ready', 'onboarding_progress', 'query_sql', 'search_notes', 'send_message', 'send_reaction', 'set_chapter', 'sync_notebook',
+      'close_question', 'get_note', 'list_notes', 'list_quizzes', 'material_ready', 'move_notes', 'onboarding_progress', 'query_sql', 'search_notes', 'send_message', 'send_reaction', 'set_chapter', 'sync_notebook',
     ]);
     await client.close();
   } finally {
@@ -213,6 +213,63 @@ test('sync_notebook, set_chapter and close_question use the same rules as the co
     assert.match((await s.call('close_question', { note_id: q!.id })).error, /already closed/);
     const [c] = await s.db.insert(notes).values({ type: 'concept', body: 'x' }).returning();
     assert.match((await s.call('close_question', { note_id: c!.id })).error, /isn't a question/);
+  } finally {
+    await s.close();
+  }
+});
+
+test('move_notes moves the named study notes to a chapter, all or none, and sends nothing', async () => {
+  const s = await setup();
+  try {
+    const chapters = (ns: number[]) => ns.map((n) => ({ n, name: `Chapter ${n}`, file: `chapters/0${n}.md`, status: 'todo' as const, preOfferedAt: null, doneAt: null }));
+    // The Nov 21 case, as a fixture: three notes taken in chapter 2 that belong to chapter 3
+    const [sf] = await s.db.insert(notebooks).values({ slug: 'software-factories-for-real-engineers', title: 'Software Factories for Real Engineers', current: true, activeChapter: 3, chapters: chapters([1, 2, 3, 4]) }).returning();
+    const [other] = await s.db.insert(notebooks).values({ slug: 'ddia', title: 'DDIA', chapters: chapters([1, 5]) }).returning();
+    const at = (nb: typeof sf, chapter: number | null) => ({ notebookId: nb!.id, chapter });
+    const [a, b, c] = await s.db.insert(notes).values([
+      { type: 'concept', title: 'Wayfinder Skill for Planning Work', body: "Wayfinder :- It's a skill that helps you plan work", ...at(sf, 2) },
+      { type: 'concept', title: 'Wayfinder Ticket Types Overview', body: 'Wayfinder ticket types :- \n1. Grilling\n2. Research\n3. Task\n4. Prototype', ...at(sf, 2) },
+      { type: 'note', body: 'Wayfinder creates a map with the description of the work we are trying to accomplish and child tickets', ...at(sf, 2) },
+    ]).returning();
+    const [reply] = await s.db.insert(notes).values({ type: 'agent_reply', body: 'Good summary', replyTo: c!.id, ...at(sf, 2) }).returning();
+    const [onboardingAnswer] = await s.db.insert(notes).values({ type: 'note', body: 'I want to ship agents', ...at(sf, null) }).returning();
+    const [helpNote] = await s.db.insert(notes).values({ type: 'note', body: '¿cómo creo un cuaderno?' }).returning();
+    const [elsewhere] = await s.db.insert(notes).values({ type: 'concept', body: 'logs', ...at(other, 1) }).returning();
+    const rows = async () => new Map((await s.db.select().from(notes)).map((r) => [r.id, r]));
+    const before = await rows();
+
+    const moved = await s.call('move_notes', { note_ids: [c!.id, a!.id, b!.id], chapter: 3 });
+    assert.equal(moved.moved, 3);
+    assert.deepEqual(moved.notes.map((n: { id: number; notebook: string; chapter: number }) => [n.id, n.notebook, n.chapter]), [
+      [c!.id, sf!.slug, 3], [a!.id, sf!.slug, 3], [b!.id, sf!.slug, 3],
+    ]);
+    assert.deepEqual(Object.keys(moved.notes[0]), ['id', 'type', 'title', 'body', 'notebook', 'chapter', 'status', 'reply_to', 'conversation_id', 'created_at', 'edited_at']);
+    assert.equal(moved.notes[1].title, 'Wayfinder Skill for Planning Work');
+    let now = await rows();
+    for (const id of [a!.id, b!.id, c!.id]) assert.ok(now.get(id)!.editedAt instanceof Date, `edited_at on ${id}`);
+    assert.equal(now.get(reply!.id)!.chapter, 2); // a reply to a moved note stays where it was
+    assert.deepEqual(s.tg.calls, []); // the agent confirms with send_message
+
+    // A note without a chapter can get one; any chapter status is fine
+    assert.equal((await s.call('move_notes', { note_ids: [onboardingAnswer!.id], chapter: 1 })).notes[0].chapter, 1);
+
+    // To another notebook
+    const across = await s.call('move_notes', { note_ids: [a!.id], chapter: 5, notebook: 'ddia' });
+    assert.deepEqual([across.notes[0].notebook, across.notes[0].chapter], ['ddia', 5]);
+
+    // Refusals: all or none
+    now = await rows();
+    const refuse = async (args: Record<string, unknown>, re: RegExp) => assert.match((await s.call('move_notes', args)).error, re);
+    await refuse({ note_ids: [b!.id, 999999], chapter: 4 }, /No note with id 999999\. Nothing was moved/);
+    await refuse({ note_ids: [b!.id, reply!.id], chapter: 4 }, new RegExp(`${reply!.id} is agent_reply`));
+    await refuse({ note_ids: [b!.id, helpNote!.id], chapter: 4 }, /no notebook \(help mode\)/);
+    await refuse({ note_ids: [b!.id, elsewhere!.id], chapter: 1 }, /different notebooks/);
+    await refuse({ note_ids: [b!.id], chapter: 9 }, /has no chapter 9 \(chapters: 1, 2, 3, 4\)/);
+    await refuse({ note_ids: [b!.id], chapter: 1, notebook: 'nope' }, /No notebook called "nope"/);
+    await refuse({ note_ids: [], chapter: 1 }, /./);
+    await refuse({ note_ids: Array.from({ length: 51 }, (_, i) => i + 1), chapter: 1 }, /./);
+    assert.deepEqual(await rows(), now); // nothing changed
+    assert.equal(before.size, now.size);
   } finally {
     await s.close();
   }

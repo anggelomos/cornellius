@@ -1,5 +1,6 @@
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, max, min, or, type SQL } from 'drizzle-orm';
 import type { Database } from './db.ts';
+import { UserError } from './notebooks.ts';
 import { notebooks, notes, quizItems, quizzes } from './schema.ts';
 
 export type NoteRow = typeof notes.$inferSelect;
@@ -21,6 +22,9 @@ export type NoteFilter = {
   limit: number;
   order: 'asc' | 'desc';
 };
+
+/** The note types that are study notes, the only ones move_notes moves (decision 72) */
+export const STUDY_TYPES: readonly NoteRow['type'][] = ['concept', 'action', 'question', 'note'];
 
 /** LIKE pattern for text that may contain % or _ */
 const contains = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -69,6 +73,42 @@ export function createStore(db: Database) {
     /** Closes an open question; null if the note isn't an open question */
     async closeQuestion(id: number): Promise<NoteRow | null> {
       return first(await db.update(notes).set({ status: 'closed' }).where(and(eq(notes.id, id), eq(notes.type, 'question'), eq(notes.status, 'open'))).returning());
+    },
+
+    /**
+     * Moves study notes to a chapter of their notebook, or of another one (decision 72). All or none: any id that is
+     * missing, isn't a study note, has no notebook (help mode), or a chapter the target notebook doesn't have refuses
+     * the whole call with a UserError. Only the named notes move (not their replies); edited_at becomes now.
+     */
+    async moveNotes(ids: number[], chapter: number, notebookSlug?: string): Promise<NoteRow[]> {
+      const unique = [...new Set(ids)];
+      if (!unique.length) throw new UserError('Give at least one note id.');
+      return db.transaction(async (tx) => {
+        const rows = await tx.select().from(notes).where(inArray(notes.id, unique)).for('update');
+        const missing = unique.filter((id) => !rows.some((r) => r.id === id));
+        if (missing.length) throw new UserError(`No note with id ${missing.join(', ')}. Nothing was moved.`);
+        const notStudy = rows.filter((r) => !STUDY_TYPES.includes(r.type));
+        if (notStudy.length) throw new UserError(`Only study notes (concept, action, question, note) can move; ${notStudy.map((r) => `${r.id} is ${r.type}`).join(', ')}. Nothing was moved.`);
+        const loose = rows.filter((r) => r.notebookId === null);
+        if (loose.length) throw new UserError(`Notes ${loose.map((r) => r.id).join(', ')} belong to no notebook (help mode); they can't move. Nothing was moved.`);
+
+        let target: NotebookRow | null;
+        if (notebookSlug) {
+          target = first(await tx.select().from(notebooks).where(eq(notebooks.slug, notebookSlug)).limit(1));
+          if (!target) throw new UserError(`No notebook called "${notebookSlug}". Nothing was moved.`);
+        } else {
+          const from = [...new Set(rows.map((r) => r.notebookId!))];
+          if (from.length > 1) throw new UserError('These notes are in different notebooks; move them one notebook at a time, or give notebook. Nothing was moved.');
+          target = first(await tx.select().from(notebooks).where(eq(notebooks.id, from[0]!)).limit(1))!;
+        }
+        if (!target.chapters.some((c) => c.n === chapter)) {
+          const have = target.chapters.map((c) => c.n).join(', ') || 'none yet';
+          throw new UserError(`Notebook "${target.slug}" has no chapter ${chapter} (chapters: ${have}). Nothing was moved.`);
+        }
+
+        const moved = await tx.update(notes).set({ notebookId: target.id, chapter, editedAt: new Date() }).where(inArray(notes.id, unique)).returning();
+        return unique.map((id) => moved.find((r) => r.id === id)!);
+      });
     },
 
     async listNotes(f: NoteFilter) {
