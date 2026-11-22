@@ -25,8 +25,11 @@ export type Parsed =
   | { kind: 'unknown_command'; name: string }
   | { kind: 'note'; type: MyNoteType; body: string; wake: boolean; title?: string };
 
-/** `title -: body`: a title on one line, then ` -: ` (or `-:` and a line break), then the body */
-const TITLE_SEPARATOR = /^([^\n]*?\S)[ \t]+-:\s+(\S[\s\S]*)$/;
+/**
+ * `title -: body` or `title :- body`: a title on one line, then ` -: ` or ` :- ` (or the separator and a line break),
+ * then the body. The first separator of either kind wins
+ */
+const TITLE_SEPARATOR = /^([^\n]*?\S)[ \t]+(?:-:|:-)\s+(\S[\s\S]*)$/;
 
 const COMMAND = /^\/([A-Za-z_]+)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/;
 
@@ -37,8 +40,8 @@ const COMMAND = /^\/([A-Za-z_]+)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/;
  *   followed by a space or `@`, so `-5 degrees` stays a plain note
  * - `@` wakes the agent when it starts the message or follows the prefix (with or without a space between) and is
  *   itself followed by whitespace or nothing; it's stripped. `@foo`, emails and a mid-sentence `@` never wake it
- * - `title -: body` (decision 71): the text before the first ` -: ` on the first line is the note's title, the rest
- *   its body. Both must be non-empty, or the text stays as it is
+ * - `title -: body` or `title :- body` (decisions 71, 73): the text before the first ` -: ` or ` :- ` on the first
+ *   line is the note's title, the rest its body. Both must be non-empty, or the text stays as it is
  */
 export function parseMessage(text: string): Parsed {
   const trimmed = text.trim();

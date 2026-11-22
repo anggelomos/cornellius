@@ -74,7 +74,7 @@ test('the help text: a few lines on how it works, every command with its menu de
   assert.ok(lines.length <= COMMANDS.length + 9, `${lines.length} lines`);
   assert.match(text, /chat de Grok/);
   assert.match(text, /@ para preguntarle al tutor/);
-  assert.match(text, /«título -: texto» le pone título a la nota/);
+  assert.match(text, /«título -: texto» \(o «título :- texto»\) le pone título a la nota/);
   assert.match(text, /quiz/);
   assert.match(text, /Modo ayuda: .*sin @\. \/stop para salir\.$/);
   assert.ok(text.length < 4096);

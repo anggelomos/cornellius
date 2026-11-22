@@ -9,7 +9,7 @@ export function helpText() {
     HELP_TITLE,
     '• /notebook new <título> crea un cuaderno. Envía el material (PDF) a Cornellius en su chat de Grok y, cuando esté listo, responde aquí el onboarding.',
     '• Notas: «- » concepto, «!» acción, «?» pregunta; sin prefijo, nota. Empieza con @ para preguntarle al tutor.',
-    '• «título -: texto» le pone título a la nota.',
+    '• «título -: texto» (o «título :- texto») le pone título a la nota.',
     '• /chapter <n> abre un capítulo; al abrirlo y al terminarlo te ofrece un quiz.',
     '',
     'Comandos:',
