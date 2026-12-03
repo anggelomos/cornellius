@@ -23,6 +23,7 @@ import { createTelegramHandler } from './telegram-in.ts';
 import { eq } from 'drizzle-orm';
 import { createOpenRouterModel, createTitler } from './titles.ts';
 import { createWaker, WAKE_FAILED_TEXT } from './wake.ts';
+import { createWakeTargets } from './wake-targets.ts';
 import { logger as log } from './log.ts';
 
 const config = loadConfig();
@@ -49,9 +50,11 @@ const notebooks = createNotebooks({
 
 // The pieces below reply through the core, which is built last and routes to them
 const say = (text: string, replyTo?: number | null) => core.say(text, replyTo);
+const wakeTargets = createWakeTargets({ url: config.webhookUrl, key: config.webhookKey, bots: config.notebookBots });
+const mappedSlugs = wakeTargets.slugs();
+log.info({ notebookBots: mappedSlugs }, mappedSlugs.length ? `notebook bots mapped: ${mappedSlugs.join(', ')}; other notebooks use the default bot` : 'notebook bots: none mapped; every wake-up goes to the default bot');
 const waker = createWaker({
-  url: config.webhookUrl,
-  key: config.webhookKey,
+  targets: wakeTargets,
   log,
   // conversation_ended is handled silently by the agent, so its failure is only logged
   onGiveUp: async (payload) => {
@@ -109,6 +112,10 @@ const core = createCore({
 });
 const offers = createOffers({ notebooks, store, core, telegram: telegramApi, conversations, chatId: config.telegram.userId, log });
 const onboarding = createOnboarding({ notebooks, conversations, core, telegram: telegramApi, chatId: config.telegram.userId, log });
+// A mapped slug with no notebook is probably a typo: its bot would never be woken
+for (const slug of mappedSlugs) {
+  if (!(await notebooks.bySlug(slug).catch(() => null))) log.warn({ slug }, 'NOTEBOOK_BOTS maps a notebook that does not exist');
+}
 const resumed = await conversations.resume().catch((err) => (log.error({ err }, 'could not resume the conversation'), null));
 await onboarding.reconcile(resumed).catch((err) => log.error({ err }, 'could not reconcile onboarding'));
 await titler.resume().catch((err) => log.error({ err }, 'could not resume titles'));

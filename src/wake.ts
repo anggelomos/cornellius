@@ -1,4 +1,5 @@
 import type { Logger } from './log.ts';
+import { createWakeTargets, type WakeTarget, type WakeTargets } from './wake-targets.ts';
 
 /** What I get on Telegram when the agent can't be reached after every retry */
 export const WAKE_FAILED_TEXT = "⚠️ I couldn't reach Cornellius just now. Your note is saved; try @ again in a bit.";
@@ -45,13 +46,16 @@ export type OnboardingField = {
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
- * POSTs wake payloads to the Cornellius Grok bot's webhook routine with its bearer key, one at a time and in order,
- * so a conversation never arrives scrambled. A failure is logged and retried up to 4 times with exponential backoff;
- * when all fail, onGiveUp runs (the service tells me on Telegram, decision 26).
+ * POSTs wake payloads to a Cornellius Grok bot's webhook routine with its bearer key: the notebook's sub-bot when
+ * NOTEBOOK_BOTS maps it, else the default one (decision 75). Each target gets its payloads one at a time and in order,
+ * so a conversation never arrives scrambled; targets don't wait for each other. A failure is logged and retried up to
+ * 4 times with exponential backoff; when all fail, onGiveUp runs (the service tells me on Telegram, decision 26).
  */
 export function createWaker(opts: {
-  url: string | undefined;
-  key: string | undefined;
+  /** The default webhook, used when targets isn't given */
+  url?: string | undefined;
+  key?: string | undefined;
+  targets?: WakeTargets;
   log: Logger;
   onGiveUp?: (payload: WakePayload) => Promise<void>;
   fetch?: typeof fetch;
@@ -59,11 +63,15 @@ export function createWaker(opts: {
   sleep?: (ms: number) => Promise<void>;
   timeoutMs?: number;
 }) {
-  const { url, key, log, fetch: doFetch = fetch, retryDelaysMs = [2_000, 4_000, 8_000, 16_000], sleep: wait = sleep, timeoutMs = 15_000 } = opts;
-  let tail: Promise<void> = Promise.resolve();
-  if (!url || !key) log.warn('Grok routine not configured (WEBHOOK_URL / WEBHOOK_KEY empty); wake-ups will fail');
+  const { log, fetch: doFetch = fetch, retryDelaysMs = [2_000, 4_000, 8_000, 16_000], sleep: wait = sleep, timeoutMs = 15_000 } = opts;
+  const targets = opts.targets ?? createWakeTargets({ url: opts.url, key: opts.key });
+  /** One queue per target (by name), so a slow or failing bot never holds up another one's wakes */
+  const tails = new Map<string, Promise<void>>();
+  const fallback = targets.resolveWakeTarget(undefined);
+  if (!fallback.url || !fallback.key) log.warn('Grok routine not configured (WEBHOOK_URL / WEBHOOK_KEY empty); wake-ups to the default bot will fail');
 
-  async function post(payload: WakePayload) {
+  async function post(target: WakeTarget, payload: WakePayload) {
+    const { url, key } = target;
     if (!url || !key) throw new Error('the Grok routine webhook is not configured');
     const res = await doFetch(url, {
       method: 'POST',
@@ -74,15 +82,15 @@ export function createWaker(opts: {
     if (!res.ok) throw new Error(`webhook answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 200)}`);
   }
 
-  async function deliver(payload: WakePayload) {
-    const ref = { event: payload.event, conversationId: payload.conversation_id, noteId: payload.message?.note_id };
+  async function deliver(target: WakeTarget, payload: WakePayload) {
+    const ref = { event: payload.event, conversationId: payload.conversation_id, noteId: payload.message?.note_id, target: target.name };
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
       if (attempt > 0) {
         log.info({ ...ref, attempt, delayMs: retryDelaysMs[attempt - 1] }, 'wake retry scheduled');
         await wait(retryDelaysMs[attempt - 1]!);
       }
       try {
-        await post(payload);
+        await post(target, payload);
         log.info({ ...ref, attempt }, 'wake delivered');
         return;
       } catch (err) {
@@ -93,14 +101,26 @@ export function createWaker(opts: {
     await opts.onGiveUp?.(payload).catch((err) => log.error({ err }, 'could not report the failed wake'));
   }
 
-  /** Queues a payload behind the ones before it; never throws */
-  function send(payload: WakePayload) {
-    tail = tail.then(() => deliver(payload));
+  /**
+   * Queues a payload behind the ones before it for the same target; never throws. The target is the bot of notebook
+   * `route` (a slug; null for none) when it's given, else of the payload's own notebook
+   */
+  function send(payload: WakePayload, route?: string | null) {
+    const target = targets.resolveWakeTarget(route === undefined ? payload.notebook?.slug : route);
+    const tail = (tails.get(target.name) ?? Promise.resolve()).then(() => deliver(target, payload));
+    tails.set(target.name, tail);
     return tail;
   }
 
   /** Resolves when every queued payload is delivered or given up (for tests and shutdown) */
-  const idle = () => tail;
+  const idle = async () => {
+    let pending: Promise<void>[] = [];
+    // A delivery can queue another (onGiveUp); wait until the queues stop changing
+    while (pending.length !== tails.size || pending.some((p, i) => p !== [...tails.values()][i])) {
+      pending = [...tails.values()];
+      await Promise.all(pending);
+    }
+  };
   return { send, idle };
 }
 

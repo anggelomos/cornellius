@@ -1,3 +1,5 @@
+import { parseNotebookBots } from './wake-targets.ts';
+
 export type Config = ReturnType<typeof loadConfig>;
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -25,6 +27,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     // The Cornellius Grok bot's webhook routine (U3); until it's set, wake-ups fail and I get the error text
     webhookUrl: env.WEBHOOK_URL || undefined,
     webhookKey: env.WEBHOOK_KEY || undefined,
+    // Per-notebook sub-bots (decision 75): {"<slug>": {"url", "key"}}; unmapped notebooks use the webhook above
+    notebookBots: parseNotebookBots(env.NOTEBOOK_BOTS),
     // Token the cornellius CLI sends to /internal on loopback
     internalToken: required(env, 'INTERNAL_TOKEN'),
     // artifact-hub's agent port (loopback only, no auth)

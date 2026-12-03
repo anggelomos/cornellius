@@ -58,5 +58,5 @@ test('not configured: every attempt fails and the give-up runs', async () => {
   const waker = createWaker({ url: undefined, key: undefined, log, sleep: async () => {}, onGiveUp: async (p) => void gaveUp.push(p.event) });
   await waker.send(payload(1, 'onboarding'));
   assert.deepEqual(gaveUp, ['onboarding']);
-  assert.ok(lines.some((l) => l.msg === 'Grok routine not configured (WEBHOOK_URL / WEBHOOK_KEY empty); wake-ups will fail'));
+  assert.ok(lines.some((l) => l.msg === 'Grok routine not configured (WEBHOOK_URL / WEBHOOK_KEY empty); wake-ups to the default bot will fail'));
 });
